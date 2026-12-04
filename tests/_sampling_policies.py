@@ -2,7 +2,7 @@
 import json
 from mouse_core.data import EventLog, EnvironmentProtocol
 from mouse_core.data.step_sampling import _boundary_events, _step_spans, _validate_marker
-from mouse_core.data.event_transform import (_record, _headers, _validate_coordinator_payload,
+from mouse_core.data.event_transform import (_record, _headers, _validate_lifecycle_payload,
                                              _validate_environment_payload)
 _DEFAULT_PROTOCOL = EnvironmentProtocol()
 
@@ -84,7 +84,7 @@ def environment_episode_ranges(events, *, protocol: EnvironmentProtocol = _DEFAU
         end = index + 1
         marker = _headers(event)["episode_index"]
         payload = event["payload"]
-        is_start = event["provider"] == "coordinator" and payload.get(protocol.episode_start, False)
+        is_start = event['descriptors']['role'] == "lifecycle" and payload.get(protocol.episode_start, False)
         if marker != episode:
             if episode is not None:
                 if not ended:
@@ -100,10 +100,11 @@ def environment_episode_ranges(events, *, protocol: EnvironmentProtocol = _DEFAU
             raise ValueError("Events cannot follow the final result within an episode")
         elif is_start:
             raise ValueError("An episode index cannot contain multiple episode starts")
-        if event["provider"] == "coordinator":
-            _validate_coordinator_payload(payload, protocol=protocol)
-        if event["provider"] == "environment":
+        if event['descriptors']['role'] == "lifecycle":
+            _validate_lifecycle_payload(payload, protocol=protocol)
+        if event['descriptors']['role'] == "observation":
             _validate_environment_payload(payload, protocol=protocol)
+        if event['descriptors']['role'] == "lifecycle":
             ended = payload.get(protocol.terminated, False) or payload.get(protocol.truncated, False)
     if ended:
         yield start, end
@@ -118,7 +119,7 @@ def environment_episode_is_complete(events, *, protocol: EnvironmentProtocol = _
     if not len(events):
         return False
     event = events[-1]
-    if event["provider"] != "environment":
+    if event['descriptors']['role'] != "lifecycle":
         return False
     payload = event["payload"]
     if isinstance(payload, str):

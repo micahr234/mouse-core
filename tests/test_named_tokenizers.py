@@ -1,4 +1,5 @@
 """Named vocabularies retain identity through events, packing, and embeddings."""
+from mouse_core.data import record_environment_output
 import json
 from copy import deepcopy
 from typing import cast
@@ -26,19 +27,19 @@ class TextBackend:
 def _tokenizer():
     # Deliberately use the same token ID in both vocabularies.
     return Tokenizer(tokenizers={'text': TextBackend(1), 'actions': TextBackend(1)}, input_fields=[
-        dict(provider="environment", type='text', tokenizer='text', input_field='_episode_start', format='prefix'),
-        dict(provider="agent", type='text', tokenizer='actions', input_field='action', format="{(['a', 'b'])[action]}"),
-        dict(provider="environment", type='text', tokenizer='text', input_field='observation', format='{observation}'),
-        dict(provider="environment", type='token', tokenizer='text', input_field='action_requested', format='\n', head_output="all"),
+        dict(descriptors={'role': 'lifecycle'}, type='text', tokenizer='text', input_field='_episode_start', format='prefix'),
+        dict(descriptors={'role': "action"}, type='text', tokenizer='actions', input_field='action', format="{(['a', 'b'])[action]}"),
+        dict(descriptors={'role': "observation"}, type='text', tokenizer='text', input_field='observation', format='{observation}'),
+        dict(descriptors={'role': 'request'}, type='token', tokenizer='text', input_field='action_requested', format='\n', head_output="all"),
     ], objective_fields=[dict(input_field='action', missing_value=None)])
 
 
 def _events():
     log = EventLog()
-    log.event(provider='environment', episode_index=0, step_index=0,
-              payload={'_episode_start': True, 'observation': 3, 'action_requested': True})
-    log.event(provider='agent', episode_index=0, step_index=1, payload={'action': 1})
-    log.event(provider='environment', episode_index=0, step_index=1,
+    log.event(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0, payload={'_episode_start': True})
+    record_environment_output(log, episode_index=0, step_index=0, payload={'observation': 3, 'action_requested': True})
+    log.event(descriptors={'role': 'action'}, episode_index=0, step_index=1, payload={'action': 1})
+    record_environment_output(log,  episode_index=0, step_index=1,
               payload={'observation': 4, 'action_requested': True})
     return log
 
@@ -58,14 +59,14 @@ def _embed(embedding, inputs):
 
 def test_fields_are_independent_ordered_and_keep_backend_identity_in_prefixes_and_batches():
     tok = _tokenizer()
-    event = dict(provider='environment', step_index=0, payload={'_episode_start': True, 'observation': 9, 'action': 0, 'action_requested': True})
+    event = dict(descriptors={'role': 'observation'}, step_index=0, payload={'_episode_start': True, 'observation': 9, 'action': 0, 'action_requested': True})
     piece = tok(event)
-    assert piece['token_ids'].tolist() == [1, 1, 1]
-    assert piece['tokenizer_ids'].tolist() == [1, 1, 1]
+    assert piece['token_ids'].tolist() == [1]
+    assert piece['tokenizer_ids'].tolist() == [1]
     assert tok.tokenizers['actions'].calls == []
-    assert tok.tokenizers['text'].calls == ['prefix', '9', '\n']
+    assert tok.tokenizers['text'].calls == ['9']
     # Another event does not inherit the first event's action or observation.
-    second = tok(dict(provider='environment', payload={'action_requested': True}))
+    second = tok(dict(descriptors={'role': 'request'}, payload={'action_requested': True}))
     assert second['tokenizer_ids'].tolist() == [1]
     assert tok.tokenizers['actions'].calls == []
     inputs, inputs_objective_data = tok.pack_rows(rows=[_events(), []])
@@ -73,12 +74,12 @@ def test_fields_are_independent_ordered_and_keep_backend_identity_in_prefixes_an
     assert inputs['tokenizer_ids'] is not None
     assert inputs['tokenizer_ids'].tolist() == [1, 1, 1, 0, 1, 1]
     assert inputs["head_mask"].nonzero(as_tuple=True)[0].tolist() == [2, 5]
-    continuing, continuing_objective_data = tok.pack_rows(rows=[_events().events[1:]])
+    continuing, continuing_objective_data = tok.pack_rows(rows=[_events().events[3:]])
     assert continuing['tokenizer_ids'] is not None
     assert continuing['tokenizer_ids'].tolist() == [0, 1, 1]
     empty, empty_objective_data = tok.pack_rows(rows=[[]])
     assert empty['tokenizer_names'] == inputs['tokenizer_names'] and empty["token_ids"].shape[0] == 0
-    with DataLoader(stores=_events().to_store(), events_budget=3,
+    with DataLoader(stores=_events().to_store(), events_budget=6,
                     transform=deepcopy(tok).encode, sample_field='episode_index', num_workers=0, seed=0) as loader:
         loaded, labels = loader.next_batch()
         sequence_ids = labels["sequence_ids"]
@@ -110,10 +111,10 @@ def test_colliding_token_ids_use_independent_tables_and_gradients():
 
 def test_numeric_and_image_backends_route_to_their_own_tables():
     tok = Tokenizer(tokenizers={'image': lambda image: image, 'numeric': TextBackend(2)}, input_fields=[
-        dict(provider="sensor", type="token", tokenizer='numeric', input_field='value', numeric_field='value', format='n', fourier_min=0., fourier_max=2.),
-        dict(provider="sensor", type='image', tokenizer='image', input_field='image'),
+        dict(descriptors={'role': "sensor"}, type="token", tokenizer='numeric', input_field='value', numeric_field='value', format='n', fourier_min=0., fourier_max=2.),
+        dict(descriptors={'role': "sensor"}, type='image', tokenizer='image', input_field='image'),
     ])
-    inputs, inputs_objective_data = tok.pack_rows(rows=[[dict(provider='sensor', step_index=0, payload={'value': 1.5, 'image': [1, 2]})]])
+    inputs, inputs_objective_data = tok.pack_rows(rows=[[dict(descriptors={'role': 'sensor'}, step_index=0, payload={'value': 1.5, 'image': [1, 2]})]])
     model = MultiEmbedding(embeddings={'numeric': Embedding(vocab_size=4, hidden_dim=8),
                                       'image': Embedding(vocab_size=3, hidden_dim=8)},
                            num_frequencies=2, numeric_field_names=tok.numeric_field_names)
@@ -136,11 +137,11 @@ def test_named_pretrained_sources_and_weights_roundtrip(tmp_path):
         _source('llama').save_pretrained(directory)
         sources[name] = str(directory)
     tok = Tokenizer(tokenizers=sources, input_fields=[
-        dict(provider="test", type='token', tokenizer='text', format='obs'),
-        dict(provider="test", type='token', tokenizer='actions', format='action'),
+        dict(descriptors={'role': "test"}, type='token', tokenizer='text', format='obs'),
+        dict(descriptors={'role': "test"}, type='token', tokenizer='actions', format='action'),
     ])
     model = MultiEmbedding(embeddings={name: Embedding(pretrained=source) for name, source in sources.items()})
-    inputs, inputs_objective_data = tok.pack_rows(rows=[[dict(provider='test', step_index=0, payload={})]])
+    inputs, inputs_objective_data = tok.pack_rows(rows=[[dict(descriptors={'role': 'test'}, step_index=0, payload={})]])
     for index, name in enumerate(('text', 'actions')):
         expected = cast(Embedding, model.embeddings[name]).embed_tokens.weight[inputs['token_ids'][index]]
         torch.testing.assert_close(_embed(model, inputs)[index], expected)
@@ -178,7 +179,7 @@ def test_special_token_registration_is_scoped_to_named_backends(tmp_path):
     first, second = backend(), backend()
     second.add_tokens(['extra'])
     tok = Tokenizer(tokenizers={'first': first, 'second': second}, input_fields=[
-        dict(provider="sensor", type='token', tokenizer=name, format='<new>', special=True) for name in ('first', 'second')])
+        dict(descriptors={'role': "sensor"}, type='token', tokenizer=name, format='<new>', special=True) for name in ('first', 'second')])
     assert tok.special_token_ids == {'first': {'<new>': 5}, 'second': {'<new>': 6}}
     save_tokenizer(tokenizer=tok, path=tmp_path)
     restored = load_tokenizer(repo_id_or_path=str(tmp_path), tokenizers={'second': second, 'first': first})
@@ -197,7 +198,7 @@ def test_special_token_registration_is_scoped_to_named_backends(tmp_path):
 ])
 def test_invalid_or_ambiguous_backend_configuration_is_rejected(options):
     with pytest.raises((TypeError, ValueError)):
-        Tokenizer(input_fields=[dict(provider="sensor", type='token', format='x')], **options)
+        Tokenizer(input_fields=[dict(descriptors={'role': "sensor"}, type='token', format='x')], **options)
 
 
 @pytest.mark.parametrize('override', [
@@ -227,10 +228,10 @@ def test_load_rejects_saved_specs_without_a_backend_dictionary(tmp_path, backend
 
 def test_one_named_backend_or_default_can_be_implicit():
     for backends in ({'text': TextBackend(3)}, {'default': TextBackend(3), 'actions': TextBackend(1)}):
-        tok = Tokenizer(tokenizers=backends, input_fields=[dict(provider="test", type='token', format='x')])
-        assert tok(dict(provider='test', payload={}))['token_ids'].tolist() == [3]
+        tok = Tokenizer(tokenizers=backends, input_fields=[dict(descriptors={'role': "test"}, type='token', format='x')])
+        assert tok(dict(descriptors={'role': 'test'}, payload={}))['token_ids'].tolist() == [3]
     with pytest.raises(ValueError, match='configured tokenizer'):
-        Tokenizer(tokenizers={'text': TextBackend(1)}, input_fields=[dict(provider="test", type='token', tokenizer='typo', format='x')])
+        Tokenizer(tokenizers={'text': TextBackend(1)}, input_fields=[dict(descriptors={'role': "test"}, type='token', tokenizer='typo', format='x')])
 
 
 def test_routing_mismatches_are_rejected():
@@ -260,7 +261,7 @@ def test_named_embeddings_match_cached_and_packed_backbone_readouts():
         cache = None
         actual = []
         try:
-            for events in (_events().events[:1], _events().events[1:]):
+            for events in (_events().events[:3], _events().events[3:]):
                 tokens, tokens_objective_data = tok.pack_rows(rows=[events])
                 t = tokens
                 embeds, lengths, heads, _ = prepare_decode(embeds=_embed(embedding, tokens), tokens=tokens,

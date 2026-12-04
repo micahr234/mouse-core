@@ -90,15 +90,15 @@ def test_offline_checkpoint_loads_and_evaluates_only_in_inference_notebook(tmp_p
     original_steps = (namespace['tokenizer'].encode(events) if kind == 'sequential'
                       else namespace['train_transform'](events))
     if kind == 'sequential':
-        encoded = inference['encode_reasoning_events'](events=list(events)[:2], token_spec=spec)
+        encoded = inference['encode_reasoning_events'](events=list(events)[:3], token_spec=spec)
         np.testing.assert_array_equal(encoded['token_ids'].cpu(), original_steps[0].token_ids)
     names = (('reasoning_policy', 'reasoning_tokenizer', 'reasoning_settings')
              if kind == 'sequential' else ('autoregressive_policy', 'autoregressive_tokenizer', 'autoregressive_backend', 'autoregressive_settings'))
     inference.update(zip(names, loaded, strict=True))
     if kind == 'autoregressive':
-        events = [inference['format_autoregressive_observation'](
-            observation=step, action=None if step == 0 else 1, reward=0., step_index=step)
-            for step in range(2)]
+        events = [event for step in range(2)
+                  for event in inference['format_autoregressive_observation'](
+                      observation=step, action=None if step == 0 else 1, reward=0., step_index=step)]
         for actual, expected in zip(spec.encode(events), original_steps[:2], strict=True):
             np.testing.assert_array_equal(actual.token_ids, expected.token_ids)
             np.testing.assert_array_equal(actual.head_mask, expected.head_mask)

@@ -51,6 +51,7 @@ class MultiEmbedding(nn.Module):
         numeric_mask: torch.Tensor | None = None,
         numeric_field_ids: torch.Tensor | None = None, numeric_field_names: Sequence[str] = (),
         position_values: torch.Tensor | None = None, position_mask: torch.Tensor | None = None,
+        embedding_token_ids=None, embedding_tokenizer_ids=None, embedding_numeric_values=None, embedding_numeric_ids=None,
     ) -> torch.Tensor:
         """Route prepared tensors without transferring them between devices."""
         if (tuple(tokenizer_names) != tuple(sorted(set(tokenizer_names)))
@@ -72,8 +73,27 @@ class MultiEmbedding(nn.Module):
             if not bool(selected.any()):
                 continue
             output[selected] = self.embeddings[name](token_ids[selected])
+        if (embedding_token_ids is None) != (embedding_tokenizer_ids is None):
+            raise ValueError("Embedding token IDs and tokenizer routes must be supplied together")
+        if embedding_token_ids is not None:
+            if (embedding_tokenizer_ids is None or embedding_token_ids.ndim != 2
+                    or embedding_token_ids.shape != embedding_tokenizer_ids.shape
+                    or embedding_token_ids.shape[0] != token_ids.numel()
+                    or embedding_token_ids.device != token_ids.device
+                    or embedding_tokenizer_ids.device != token_ids.device
+                    or embedding_token_ids.dtype != torch.long or embedding_tokenizer_ids.dtype != torch.long
+                    or bool((embedding_token_ids < -1).any())
+                    or bool(((embedding_token_ids == -1) != (embedding_tokenizer_ids == -1)).any())
+                    or bool(((embedding_tokenizer_ids < -1) | (embedding_tokenizer_ids >= len(tokenizer_names))).any())):
+                raise ValueError("Invalid categorical embedding additions")
+            for column in range(embedding_token_ids.shape[1]):
+                for index, name in enumerate(tokenizer_names):
+                    chosen = embedding_tokenizer_ids[:, column] == index
+                    if bool(chosen.any()):
+                        output[chosen] = output[chosen] + self.embeddings[name](embedding_token_ids[chosen, column])
         return self.features(
             output, numeric_values=numeric_values, numeric_mask=numeric_mask,
             numeric_field_ids=numeric_field_ids, numeric_field_names=numeric_field_names,
             position_values=position_values, position_mask=position_mask,
+            embedding_numeric_values=embedding_numeric_values, embedding_numeric_ids=embedding_numeric_ids,
         )

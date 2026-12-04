@@ -42,7 +42,8 @@ class FeatureAdditions(nn.Module):
                 self.position.proj.weight.mul_(rms)
 
     def forward(self, embeddings, *, numeric_values=None, numeric_mask=None,
-                numeric_field_ids=None, numeric_field_names=(), position_values=None, position_mask=None):
+                numeric_field_ids=None, numeric_field_names=(), position_values=None, position_mask=None,
+                embedding_numeric_values=None, embedding_numeric_ids=None):
         # Shape/device validation uses one representative value per token.
         tokens = embeddings[:, 0]
         if (numeric_values is None) != (numeric_mask is None):
@@ -71,6 +72,21 @@ class FeatureAdditions(nn.Module):
                     selected = numeric_mask & (numeric_field_ids == index)
                     if bool(selected.any()):
                         embeddings[selected] = embeddings[selected] + projection(numeric_values[selected])
+        if (embedding_numeric_values is None) != (embedding_numeric_ids is None):
+            raise ValueError("Numeric embedding additions require values and encoder IDs together")
+        if embedding_numeric_values is not None:
+            values, ids = embedding_numeric_values, embedding_numeric_ids
+            if (values.ndim != 2 or values.shape != ids.shape or len(values) != len(tokens)
+                    or ids.dtype != torch.long or values.device != tokens.device or ids.device != tokens.device
+                    or bool(((ids < -1) | (ids >= len(self.numeric))).any()) or not bool(values.isfinite().all())):
+                raise ValueError("Invalid numeric embedding additions")
+            if bool((ids >= 0).any()) and tuple(numeric_field_names) != self.numeric_field_names:
+                raise ValueError("Numeric encoder identities must match configured projections")
+            for column in range(values.shape[1]):
+                for index, projection in enumerate(self.numeric):
+                    chosen = ids[:, column] == index
+                    if bool(chosen.any()):
+                        embeddings[chosen] = embeddings[chosen] + projection(values[chosen, column])
         validate_position_tensors(tokens, position_values, position_mask)
         if position_values is not None and position_mask is not None and bool(position_mask.any()):
             if self.position is None:

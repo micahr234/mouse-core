@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 import torch
 
-from mouse_core.data import EnvironmentProtocol, Augmenter, Datastore, EventLog, Tokenizer, compose, pack_token_batch
+from mouse_core.data import record_environment_output, EnvironmentProtocol, Augmenter, Datastore, EventLog, Tokenizer, compose, pack_token_batch
 from mouse_core.data.event_transform import environment_decisions, latest_environment_decision
 from mouse_gym import RepeatTaskTracker
 from mouse_core.models import action_readouts, select_discrete_action
@@ -41,7 +41,7 @@ FROZENLAKE_REWARD_TRAINING = [
 ]
 
 
-def _collect_outputs(filename, outputs, *, oracle_values=True, inference_chunks=None, explore=True):
+def _collect_outputs(filename, outputs, *, oracle_values=True, inference_chunks=None, explore=True, executed_action=None):
     """Run the notebook's actual rollout loop against controlled environment outputs."""
     notebook = json.loads((EXAMPLES / filename).read_text())
     names = {'run_rollout', 'run_eval'}
@@ -70,23 +70,25 @@ def _collect_outputs(filename, outputs, *, oracle_values=True, inference_chunks=
 
         def step(self, actions):
             log = namespace['logs'][0]
-            assert all(event['payload'] for event in log if event['provider'] == 'coordinator')
+            assert all(event['payload'] for event in log if event['descriptors']['role'] == 'lifecycle')
             if self.index:
-                previous = next(event for event in reversed(log.events) if event['provider'] == 'environment')
+                previous = next(event for event in reversed(log.events) if event['descriptors']['role'] in ('observation', 'request'))
                 assert previous['payload'].get('action_requested', False) is self.requested
-            # Agent events are recorded when the action is selected, before stepping.
+            # The request remains the latest row until its action has executed.
             if self.requested:
-                assert log.last_event['provider'] == 'agent'
-                assert log.last_event['payload']['action'] == int(actions[0]) == 2
+                assert log.last_event['descriptors']['role'] == 'request'
+                assert log.last_event['payload'] == {'action_requested': True}
+                assert int(actions[0]) == 2
             else:
                 new_task = self.index == 0 or any(outputs[self.index - 1][-2:])
-                assert log.last_event['provider'] == ('coordinator' if new_task else 'environment')
+                assert log.last_event['descriptors']['role'] == 'lifecycle' if new_task else log.last_event['descriptors']['role'] in ('observation', 'reward')
             step, reward, inner_terminal, inner_truncated, terminal, truncated = outputs[self.index]
             self.index += 1
             self.requested = not (inner_terminal or inner_truncated or terminal or truncated)
             return [({'observation': step, 'episode_terminated': inner_terminal,
                       'episode_truncated': inner_truncated}, reward, terminal, truncated,
-                     {'q_star': np.array([0., 0., 1., 0.])} if oracle_values else {})]
+                     {**({'q_star': np.array([0., 0., 1., 0.])} if oracle_values else {}),
+                      **({'executed_action': executed_action} if executed_action is not None and actions[0] is not None else {})})]
 
         def close(self):
             pass
@@ -98,7 +100,7 @@ def _collect_outputs(filename, outputs, *, oracle_values=True, inference_chunks=
         return {'z': torch.tensor([0., 0., 1., 0.]).expand(batch["num_sequences"], int(counts.max()), 4),
                 'cache': cache}
 
-    namespace.update(EventLog=EventLog, RepeatTaskTracker=RepeatTaskTracker, gym=gym,
+    namespace.update(record_environment_output=record_environment_output, EnvironmentProtocol=EnvironmentProtocol, EventLog=EventLog, RepeatTaskTracker=RepeatTaskTracker, gym=gym,
         latest_environment_decision=latest_environment_decision, torch=torch, np=np, json=json,
         env=env, eval_env=env, logs=[EventLog()], trackers=[RepeatTaskTracker()],
         stores=[Datastore(name='test')], contexts=[[]], eval_contexts=[[]],
@@ -110,6 +112,8 @@ def _collect_outputs(filename, outputs, *, oracle_values=True, inference_chunks=
         tokenizer=_notebook_transform('02_train_offline_dqn.ipynb', tokenizer_only=True),
         select_discrete_action=select_discrete_action, action_readouts=action_readouts,
         sample_discrete_action=lambda **kw: (torch.tensor([2]), torch.tensor([-.5])))
+    if filename.startswith('07_'):
+        namespace['EventLog'] = lambda **kw: namespace['logs'][0]
     exec(compile(ast.Module(body=definitions, type_ignores=[]), filename, 'exec'), namespace)
     if filename.startswith('01_'):
         source = next(''.join(cell['source']) for cell in notebook['cells']
@@ -135,7 +139,8 @@ def _collect_outputs(filename, outputs, *, oracle_values=True, inference_chunks=
         assert scores == [expected_scores]
     else:
         complete_episodes = sum(terminal or truncated for _, _, _, _, terminal, truncated in outputs)
-        namespace['run_rollout'](env_steps=0, num_episodes=complete_episodes, max_cache=32)
+        namespace['run_rollout'](env_steps=0, num_episodes=complete_episodes, max_cache=32,
+            **(dict(stores=namespace['stores'], contexts=namespace['contexts']) if filename.startswith('07_') else {}))
         assert env.index == len(outputs)
     log = namespace['logs'][0]
     if filename.startswith(('03_', '07_')):
@@ -160,7 +165,7 @@ def test_collector_logs_oracle_values_only_when_an_action_is_requested(ending):
     ])
     for row in rows:
         assert ('_q_star' in row) == row.get('action_requested', False)
-    payloads = [event['payload'] for event in log if event['provider'] == 'environment']
+    payloads = [event['payload'] for event in log if event['descriptors']['role'] == 'observation' and 'observation' in event['payload']]
     assert ['_q_star' in payload for payload in payloads] == [True, False, True]
     assert [payload.get('repeat_episode_index') for payload in payloads] == [
         0, None, 0 if ending[2] or ending[3] else 1,
@@ -208,11 +213,11 @@ def test_collector_uses_constant_oracle_probability_only_for_requested_actions(p
             reset = index in (0, 3, 5, 7)
             if reset:
                 assert actions == (None,)
-                assert log.last_event['provider'] == ('coordinator' if index in (0, 5) else 'environment')
+                assert log.last_event['descriptors']['role'] == ('lifecycle' if index in (0, 5) else 'observation')
             else:
                 assert type(actions[0]) is int
-                assert log.last_event['provider'] == 'agent'
-                assert log.last_event['payload']['action'] == actions[0]
+                assert log.last_event['descriptors']['role'] == 'request'
+                assert log.last_event['payload'] == {'action_requested': True}
             inner_end = index in (2, 4, 6, 8)
             outer_end = index in (4, 8)
             self.requested = not (inner_end or outer_end)
@@ -261,14 +266,14 @@ def test_collectors_save_repeat_indices_only_on_inner_resets(filename):
     ])
     dataset = log.to_store().to_dataset()
     persisted = EventLog.from_dataset(dataset)
-    outputs = [event['payload'] for event in persisted.events if event['provider'] == 'coordinator']
+    outputs = [event['payload'] for event in persisted.events if event['descriptors']['role'] == 'lifecycle' and '_episode_start' in event['payload']]
     replayed = list(read_frozenlake(dataset))
     assert outputs == [{'_episode_start': True}, {'_episode_start': True}]
     assert persisted.events == log.events
     assert all('repeat_episode_index' not in event['payload']
-               for event in persisted if event['provider'] != 'environment')
+               for event in persisted if event['descriptors']['role'] != 'observation')
     assert [event['payload'].get('repeat_episode_index') for event in persisted
-            if event['provider'] == 'environment'] == [0, None, None, 1, None, 0, None, 1, None]
+            if event['descriptors']['role'] == 'observation' and 'observation' in event['payload']] == [0, None, None, 1, None, 0, None, 1, None]
     for rows in (live_rows, replayed):
         assert [row.get('repeat_episode_index') for row in rows] == [
             0, None, None, 1, None, 0, None, 1, None,
@@ -291,9 +296,9 @@ def test_collectors_save_repeat_indices_only_on_inner_resets(filename):
 def test_frozenlake_collectors_omit_zero_rewards_and_false_flags(filename):
     log, live_rows = _frozenlake_episode(filename)
     persisted = EventLog.from_dataset(log.to_store().to_dataset())
-    outputs = [event['payload'] for event in persisted.events if event['provider'] == 'environment']
-    assert ['reward' in output for output in outputs] == [False, False, True]
-    assert outputs[-1]['reward'] == 1.
+    outputs = [event['payload'] for event in persisted.events if event['descriptors']['role'] == 'observation' and 'observation' in event['payload']]
+    assert all('reward' not in output for output in outputs)
+    assert [e['payload']['reward'] for e in persisted if e['descriptors']['role'] == 'reward'] == [1.]
     for event in persisted:
         for field in ('_episode_start', '_terminated', '_truncated',
                       'inner_terminated', 'inner_truncated'):
@@ -476,16 +481,16 @@ def test_existing_collector_records_events(filename):
             namespace.update(NUM_ENVS=1, REPEAT_COUNT=2, MAX_STEPS_PER_EPISODE=3, STEPS_PER_ENV=12)
         for store in namespace['stores']:
             dataset = store.to_dataset()
-            assert set(dataset.column_names) == {'provider', 'payload', 'episode_index', 'step_index'}
+            assert set(dataset.column_names) == {'descriptors', 'payload', 'episode_index', 'step_index'}
             log = EventLog.from_dataset(dataset)
             decisions = list((read_frozenlake if filename.startswith("01_") else environment_decisions)(dataset))
             assert len(decisions) == 12
             assert len(log) > len(decisions)
             assert 'action' not in decisions[0]
-            agents = [e['payload'] for e in log.events if e['provider'] == 'agent']
+            agents = [e['payload'] for e in log.events if e['descriptors']['role'] == 'action']
             assert all(payload['action'] is not None for payload in agents)
             assert all(not {'episode_index', 'step_index'} & payload.keys() for payload in agents)
-            assert all('action' not in e['payload'] for e in log.events if e['provider'] == 'environment')
+            assert all('action' not in e['payload'] for e in log.events if e['descriptors']['role'] == 'observation')
             if filename.startswith('17_'):
                 assert all({'cart_position', 'pole_angle'} <= row.keys() for row in decisions)
                 assert all('observation' not in row for row in decisions)
@@ -521,3 +526,21 @@ def test_cartpole_observation_wrapper_hides_velocities():
             np.testing.assert_allclose(observation, np.asarray(env.unwrapped.state)[[0, 2]])
     finally:
         env.close()
+
+
+@pytest.mark.parametrize('filename', FROZENLAKE_COLLECTORS)
+def test_request_is_followed_by_only_the_executed_action(filename):
+    log, rows = _collect_outputs(filename, [
+        (0, 0., False, False, False, False),
+        (1, 1., True, False, True, False),
+    ], executed_action=1)
+    assert [e['descriptors']['role'] for e in log] == [
+        'lifecycle', 'observation', 'request', 'action',
+        'observation', 'reward', 'observation', 'lifecycle',
+    ]
+    assert log[2]['payload'] == {'action_requested': True}
+    assert log[3]['payload']['action'] == 1  # The policy selected 2; the env executed 1.
+    assert [r.get('action') for r in rows] == [None, 1]
+    assert all('predictions' not in row for row in rows)
+    if filename.startswith('07_'):
+        assert log[3]['payload']['_old_log_prob'] == -.5

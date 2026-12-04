@@ -37,15 +37,20 @@ def pipeline(filename, compute_tokens):
 
 def repeated_events():
     rows = [
-        (0, 'coordinator', {'_episode_start': True}),
-        (0, 'environment', {'repeat_episode_index': 0, 'observation': 6, 'action_requested': True}),
-        (1, 'agent', {'action': 2}),
-        (1, 'environment', {'observation': 8, 'reward': 1., 'inner_terminated': True}),
-        (2, 'environment', {'repeat_episode_index': 1, 'observation': 6, 'action_requested': True}),
-        (3, 'agent', {'action': 1}),
-        (3, 'environment', {'observation': 9, 'inner_truncated': True, '_truncated': True}),
+        (0, 'lifecycle', {'_episode_start': True}),
+        (0, 'observation', {'repeat_episode_index': 0, 'observation': 6}),
+        (0, 'request', {'action_requested': True}),
+        (1, 'action', {'action': 2}),
+        (1, 'observation', {'observation': 8}),
+        (1, 'reward', {'reward': 1.}),
+        (1, 'observation', {'inner_terminated': True}),
+        (2, 'observation', {'repeat_episode_index': 1, 'observation': 6}),
+        (2, 'request', {'action_requested': True}),
+        (3, 'action', {'action': 1}),
+        (3, 'observation', {'observation': 9, 'inner_truncated': True}),
+        (3, 'lifecycle', {'_truncated': True}),
     ]
-    return [dict(episode_index=3, step_index=step, provider=provider, payload=payload)
+    return [dict(episode_index=3, step_index=step, descriptors={'role': provider}, payload=payload)
             for step, provider, payload in rows]
 
 
@@ -86,7 +91,7 @@ def test_inference_keeps_passive_boundary_context_and_matches_training_fields():
     events = repeated_events()
     tokenizer = namespace['tokenizer']
     expected, _ = packed(tokenizer.encode(events))
-    chunks = [events[:2], events[2:5], events[5:]]
+    chunks = [events[:3], events[3:9], events[9:]]
     actual = [namespace['encode_reasoning_events'](events=chunk, token_spec=tokenizer) for chunk in chunks]
     np.testing.assert_array_equal(np.concatenate([batch['token_ids'] for batch in actual]), expected['token_ids'])
     np.testing.assert_array_equal(np.concatenate([batch['head_mask'] for batch in actual]), expected['head_mask'])

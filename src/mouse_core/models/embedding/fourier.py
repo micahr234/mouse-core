@@ -58,8 +58,8 @@ class FourierFeatures(nn.Module):
                 f"got {tuple(values.shape)}"
             )
         weight = self.proj.weight
-        scaled = values.to(dtype=weight.dtype)
+        scaled = values if values.dtype == torch.float64 else values.to(dtype=weight.dtype)
         bands = cast(torch.Tensor, self.bands).to(dtype=scaled.dtype)
         angles = scaled.unsqueeze(-1) * bands
         features = torch.cat((angles.sin(), angles.cos()), dim=-1)
-        return self.proj(features)
+        return self.proj(features.to(dtype=weight.dtype))

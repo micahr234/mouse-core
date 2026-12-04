@@ -1,4 +1,5 @@
 """Sample budgets retain whole episodes independently of tokenization length."""
+from mouse_core.data import record_environment_output
 from typing import Any
 from functools import partial
 
@@ -13,7 +14,7 @@ def store():
     log = EventLog()
     for episode, length in enumerate([2, 5, 3, 4]):
         for step in range(length):
-            log.event(provider='environment', episode_index=episode, step_index=step,
+            record_environment_output(log,  episode_index=episode, step_index=step,
                       payload={'step': step, 'complete': episode != 3 and step == length - 1})
     return log.to_store()
 

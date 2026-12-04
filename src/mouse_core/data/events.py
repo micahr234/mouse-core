@@ -29,7 +29,7 @@ def _json(value):
 
 
 INDEX_FIELDS = ("episode_index", "step_index")
-EVENT_FIELDS = ("provider", "payload")
+EVENT_FIELDS = ('descriptors', "payload")
 
 
 def _indices(values):
@@ -61,19 +61,27 @@ def _dataset(events):
     return Dataset.from_dict(columns, features=Features(fields))
 
 
-class EventLog:
-    """An ordered list of provider/payload records, with no control protocol.
+def _descriptor_json(value):
+    """Descriptors are dataset-defined JSON objects; no descriptor is universal."""
+    if not isinstance(value, Mapping) or any(not isinstance(k, str) or not k for k in value):
+        raise ValueError("descriptors must be a JSON object with nonempty string keys")
+    return _json(value)
 
-    Providers are nonempty strings. Payloads can be any finite JSON value.
-    Optional top-level episode_index and step_index support sampling. Collectors
-    stamp every event with its episode and step; step indices may restart in a
-    new episode. The logger never infers boundaries from provider names.
-    The log snapshots records without interpreting their contents; episode,
-    action, observation, and other meanings belong to callers and decoders.
+
+def _descriptors(value):
+    return json.loads(_descriptor_json(value))
+
+
+class EventLog:
+    """Ordered descriptor/payload records with optional sampling indices.
+
+    Descriptors may be empty or contain dataset-specific context. This generic
+    logger requires no role, time, domain, owner, or environment protocol.
+    Both descriptors and payloads are owned snapshots and cached as finite JSON.
     """
     def __init__(self, *, name: str | None = None):
         self.name = name
-        self._records: list[tuple[dict, str]] = []
+        self._records: list[tuple[dict, str, str]] = []
 
     def __len__(self):
         return len(self._records)
@@ -86,56 +94,51 @@ class EventLog:
 
     def __getitem__(self, index):
         if isinstance(index, slice):
-            return deepcopy([event for event, _ in self._records[index]])
+            return deepcopy([entry[0] for entry in self._records[index]])
         return deepcopy(self._records[index][0])
 
     @property
     def events(self):
-        return deepcopy([event for event, _ in self._records])
+        return deepcopy([entry[0] for entry in self._records])
 
     @property
     def last_event(self):
         return self[-1]
 
-    def _append(self, *, provider: str, payload, **indices):
-        if not isinstance(provider, str) or not provider:
-            raise ValueError("provider must be a nonempty string")
+    def _append(self, *, descriptors, payload, **indices):
         headers = _indices(indices)
-        encoded = _json(payload)
-        event = {**headers, "provider": provider, "payload": json.loads(encoded)}
-        # One append keeps the owned snapshot and its encoding together even
-        # when independent producers share a log.
-        self._records.append((event, encoded))
+        descriptor_json, payload_json = _descriptor_json(descriptors), _json(payload)
+        descriptors = json.loads(descriptor_json)
+        event = {**headers, "descriptors": descriptors, "payload": json.loads(payload_json)}
+        self._records.append((event, descriptor_json, payload_json))
         return event
 
-    def append(self, *, provider: str, payload, **indices) -> None:
+    def append(self, *, descriptors, payload, **indices) -> None:
         """Append an owned snapshot without constructing a returned copy."""
-        self._append(provider=provider, payload=payload, **indices)
+        self._append(descriptors=descriptors, payload=payload, **indices)
 
-    def event(self, *, provider: str, payload, **indices):
-        """Append and return a snapshot. Both provider and payload are explicit."""
-        return deepcopy(self._append(provider=provider, payload=payload, **indices))
+    def event(self, *, descriptors, payload, **indices):
+        """Append and return a snapshot with explicit descriptors and payload."""
+        return deepcopy(self._append(descriptors=descriptors, payload=payload, **indices))
 
     def to_dataset(self):
-        return _dataset([
-            {**event, "payload": payload}
-            for event, payload in self._records
-        ])
+        return _dataset([{**event, "descriptors": descriptors, "payload": payload}
+                         for event, descriptors, payload in self._records])
 
     @classmethod
     def from_dataset(cls, dataset, *, name=None):
         if hasattr(dataset, "column_names") and not set(EVENT_FIELDS) <= set(dataset.column_names) <= set(EVENT_FIELDS + INDEX_FIELDS):
-            raise ValueError("Expected provider/payload event records with JSON-encoded payloads")
+            raise ValueError("Expected descriptor/payload event records with JSON-encoded objects")
         log = cls(name=name)
         for record in dataset:
-            if not set(EVENT_FIELDS) <= set(record) <= set(EVENT_FIELDS + INDEX_FIELDS) or not isinstance(record["payload"], str):
-                raise ValueError("Expected provider/payload event records with JSON-encoded payloads")
-            log.append(provider=record["provider"], payload=json.loads(record["payload"]),
-                      **{key: value for key, value in record.items() if key not in EVENT_FIELDS})
+            if not set(EVENT_FIELDS) <= set(record) <= set(EVENT_FIELDS + INDEX_FIELDS) or not all(isinstance(record[k], str) for k in EVENT_FIELDS):
+                raise ValueError("Expected descriptor/payload event records with JSON-encoded objects")
+            log.append(descriptors=json.loads(record["descriptors"]), payload=json.loads(record["payload"]),
+                       **{key: value for key, value in record.items() if key not in EVENT_FIELDS})
         return log
 
     def to_store(self):
-        """Store source records without interpreting their payloads."""
+        """Store source records without interpreting their contents."""
         from mouse_core.data.datastore import Datastore
         store = Datastore(name=self.name)
         store.extend_event_log(self)

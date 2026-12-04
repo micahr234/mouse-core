@@ -1,4 +1,4 @@
-"""Ordered provider/payload storage, independent of any event protocol."""
+"""Ordered descriptor/payload storage, independent of any event protocol."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 from datasets import Dataset, DatasetDict, Features, Value, concatenate_datasets
 
-from mouse_core.data.events import EventLog, EVENT_FIELDS, INDEX_FIELDS, _dataset, _indices, _json
+from mouse_core.data.events import EventLog, EVENT_FIELDS, INDEX_FIELDS, _dataset, _indices, _json, _descriptors
 
 _REQUIRED = EVENT_FIELDS
 
@@ -33,14 +33,17 @@ def _invalid_constant(text):
 def _persisted_dataset(ds):
     """Validate columns in bounded batches without rebuilding persisted records."""
     if not set(_REQUIRED) <= set(ds.column_names) <= set(_REQUIRED + INDEX_FIELDS):
-        raise ValueError('Datastore accepts only event logs with provider and payload fields')
+        raise ValueError('Datastore accepts only event logs with descriptors and payload fields')
     # Own the Dataset wrapper/formatting, while retaining its Arrow buffers and
     # selection indices. Caller formatting changes must not affect this store.
     ds = ds.with_format(None)
     present = set()
     for batch in ds.iter(batch_size=8192):
-        if any(not isinstance(value, str) or not value for value in batch['provider']):
-            raise ValueError('provider must be a nonempty string')
+        for value in batch['descriptors']:
+            if not isinstance(value, str):
+                raise ValueError('Persisted descriptors must be JSON-encoded objects')
+            decoded = json.loads(value, parse_float=_finite_float, parse_constant=_invalid_constant)
+            _descriptors(decoded)
         for key in INDEX_FIELDS:
             for value in batch.get(key, ()):
                 if value is not None:
@@ -123,16 +126,15 @@ class Datastore:
         if not isinstance(event, dict):
             raise TypeError('append expects an event dict')
         if not set(_REQUIRED) <= set(event) <= set(_REQUIRED + INDEX_FIELDS):
-            raise ValueError('Datastore accepts only event logs with provider and payload fields')
-        if not isinstance(event['provider'], str) or not event['provider']:
-            raise ValueError('provider must be a nonempty string')
-        payload = event['payload']
+            raise ValueError('Datastore accepts only event logs with descriptors and payload fields')
+        descriptors, payload = event['descriptors'], event['payload']
         if encoded:
-            if not isinstance(payload, str):
-                raise ValueError('Persisted event payload must be a JSON-encoded string')
-            payload = json.loads(payload)
+            if not isinstance(descriptors, str) or not isinstance(payload, str):
+                raise ValueError('Persisted descriptors and payload must be JSON-encoded strings')
+            descriptors, payload = json.loads(descriptors), json.loads(payload)
+        descriptors = _descriptors(descriptors)
         indices = _indices({key: value for key, value in event.items() if key not in _REQUIRED})
-        self._events.append({**indices, 'provider': event['provider'], 'payload': _json(payload)})
+        self._events.append({**indices, 'descriptors': _json(descriptors), 'payload': _json(payload)})
         self._revision += 1
 
     def extend(self, events) -> None:
@@ -151,7 +153,7 @@ class Datastore:
         """Append owned log records, reusing their validated immutable JSON.
 
         An explicit episode_index replaces that envelope field on every event.
-        This generic operation does not interpret providers or episode endings.
+        This generic operation does not interpret descriptor meanings or episode endings.
         """
         if not isinstance(log, EventLog):
             raise TypeError('extend_event_log requires an EventLog')
@@ -159,15 +161,8 @@ class Datastore:
         length = len(self._events)
         revision = self._revision
         try:
-            for event, payload in log._records:
-                provider = event['provider']
-                # Match persisted string-column normalization for subclasses;
-                # native provider strings and encoded payloads are immutable.
-                if type(provider) is not str:
-                    provider = str(provider)
-                    if not provider:
-                        raise ValueError('provider must be a nonempty string')
-                self._events.append({**event, **replacement, 'provider': provider, 'payload': payload})
+            for event, descriptors, payload in log._records:
+                self._events.append({**event, **replacement, 'descriptors': descriptors, 'payload': payload})
                 self._revision += 1
         except Exception:
             del self._events[length:]

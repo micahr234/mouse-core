@@ -297,18 +297,21 @@ class TextBackend:
 
 def tokenizer(start='9'):
     return Tokenizer(tokenizers={'text': TextBackend()}, input_fields=[
-        dict(type='text', provider='environment', input_field='prompt', format='{prompt}'),
-        dict(type='token', provider='environment', input_field='action_requested', format=start,
+        dict(type='text', descriptors={'role': 'observation'}, input_field='prompt', format='{prompt}'),
+        dict(type='token', descriptors={'role': 'request'}, input_field='action_requested', format=start,
              head_output="all"),
     ])
 
 
 def test_tokenizer_start_field_survives_stream_pack_cache_and_save_load(tmp_path):
     tok = tokenizer()
-    events = [dict(provider='environment', step_index=i, payload=payload) for i, payload in enumerate([
+    from mouse_core.data import EventLog, record_environment_output
+    events = EventLog()
+    for i, payload in enumerate([
         {'prompt': '2 3', 'action_requested': True}, {'prompt': '4'},
         {'prompt': '5 6', 'action_requested': True},
-    ])]
+    ]):
+        record_environment_output(events, step_index=i, payload=payload)
     steps = tok.encode(events, include_objectives=False)
     stream = tok.stream(include_objectives=False)
     streamed = [step for event in events if (step := stream.push(event)) is not None] + [stream.flush()]

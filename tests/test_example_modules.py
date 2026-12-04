@@ -127,8 +127,8 @@ def test_example_encoder_builds_and_trains_each_named_tokenizer_table():
     encoder = ns['encoder']
     assert set(encoder.embedding.embeddings) == {'text', 'actions'}
     tokenizer = Tokenizer(tokenizers={'text': IntIdTokenizer(), 'actions': IntIdTokenizer()}, input_fields=[
-        dict(provider="sensor", type='text', tokenizer='actions', input_field='action', format='{action}'),
-        dict(provider="sensor", type='text', tokenizer='text', input_field='observation', format='{observation}', head_output="all"),
+        dict(descriptors={'role': "sensor"}, type='text', tokenizer='actions', input_field='action', format='{action}'),
+        dict(descriptors={'role': "sensor"}, type='text', tokenizer='text', input_field='observation', format='{observation}', head_output="all"),
     ])
     inputs, inputs_objective_data = tokenizer.pack_rows(rows=[measurement_events([{'action': 2, 'observation': 3}])])
     ns['q_head'](encoder(inputs)['z']).square().sum().backward()
@@ -379,8 +379,8 @@ def test_ppo_collection_restarts_replay_and_preserves_behavior_prefixes():
 
     from tests._token_batch_helpers import IntIdTokenizer
     tokenizer = Tokenizer(tokenizers={"text": IntIdTokenizer()}, input_fields=[
-            dict(type='text', provider='environment', input_field='observation', format='{observation}'),
-            dict(type='token', provider='environment', format='1', head_output="all")],
+            dict(type='text', descriptors={'role': 'observation'}, input_field='observation', format='{observation}'),
+            dict(type='token', descriptors={'role': 'observation'}, input_field='observation', format='1', head_output="all")],
         objective_fields=[
             {'input_field': 'action', 'missing_value': None},
             {'input_field': 'reward', 'missing_value': 0.},
@@ -489,9 +489,9 @@ def test_cartpole_encoder_uses_configured_fourier_features_for_observations():
         kind = next(value for key, value in zip(field.keys, field.values)
                     if isinstance(key, ast.Constant) and key.value == 'type')
         if isinstance(kind, ast.Constant) and any(isinstance(key, ast.Constant) and key.value == 'numeric_field' for key in field.keys):
-            input_fields.append({**ast.literal_eval(field), "provider": "sensor"})
+            input_fields.append({**ast.literal_eval(field), 'descriptors': {'role': "sensor"}})
     assert [(field["input_field"], field["format"]) for field in input_fields] == [("cart_position", "x"), ("pole_angle", "t")]
-    input_fields.append({"provider": "sensor", 'type': 'token', 'format': '\n', 'head_output': "all"})
+    input_fields.append({'descriptors': {'role': "sensor"}, 'type': 'token', 'format': '\n', 'head_output': "all"})
 
     class FieldTokenizer:
         def __call__(self, text, **kwargs):
@@ -557,7 +557,7 @@ def test_pendulum_notebook_logs_only_position_and_keeps_independent_episodes(mon
         assert 'velocity' not in namespace['vocabulary']
         log = namespace['event_log']
         outputs = [json.loads(event['payload']) for event in namespace['store'][:]
-                   if event['provider'] == 'environment']
+                   if event['descriptors']['role'] == 'observation']
         episode_steps = gym.spec('Pendulum-v1').max_episode_steps
         assert episode_steps is not None
         assert len(outputs) == len(physical_observations) == 2 * (episode_steps + 1)
@@ -567,7 +567,7 @@ def test_pendulum_notebook_logs_only_position_and_keeps_independent_episodes(mon
             np.testing.assert_array_equal([payload['cos_theta'], payload['sin_theta']], physical[:2])
             assert not any(key.startswith('repeat_episode') for key in payload)
         starts = [event for event in log.events
-                  if event['provider'] == 'coordinator' and event['payload'].get('episode_start', False)]
+                  if event['descriptors']['role'] == 'lifecycle' and event['payload'].get('episode_start', False)]
         assert [payload['episode_index'] for payload in starts] == [0, 1]
         assert all('step_index' in event and 'episode_index' not in event['payload'] for event in log)
         decisions = list(environment_decisions(log.to_dataset()))
@@ -636,9 +636,9 @@ def test_inference_notebook_keeps_outer_prefix_and_resets_rows(monkeypatch):
     tokenizer = Tokenizer(
         tokenizers={"text": IntIdTokenizer()},
         input_fields=[
-            dict(type="text", provider="coordinator", input_field="_episode_start", format="15"),
-            dict(type="text", provider="environment", input_field="observation", format='{observation}'),
-            dict(type="token", provider="environment", input_field="action_requested", format="1", head_output="all"),
+            dict(type="text", descriptors={'role': "lifecycle"}, input_field="_episode_start", format="15"),
+            dict(type="text", descriptors={'role': "observation"}, input_field="observation", format='{observation}'),
+            dict(type="token", descriptors={'role': 'request'}, input_field="action_requested", format="1", head_output="all"),
         ],
     )
     env = Env()

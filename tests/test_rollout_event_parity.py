@@ -31,8 +31,10 @@ def assert_matching_events_and_tokens(reference, actual, *, behavior_labels=Fals
                                      tokenizer_filename='02_train_offline_dqn.ipynb'):
     # Policy probabilities are agent-owned training labels, not environment data.
     events = actual.events
+    assert all(event['descriptors']['role'] in ('lifecycle', 'request', 'action', 'observation', 'reward')
+               for event in events)
     for event in events:
-        if event['provider'] == 'agent' and behavior_labels:
+        if event['descriptors']['role'] == 'action' and behavior_labels:
             assert event['payload'].pop('_old_log_prob') == -.5
     assert events == reference.events
     tok = _notebook_transform('02_train_offline_dqn.ipynb', tokenizer_only=True)
@@ -105,7 +107,8 @@ def test_grpo_reset_and_branch_events_match_dataset_collection(oracle_values):
 
     namespace['fork_group'] = fork_group
     _functions({'run_rollout', 'rollout_branch', 'stamp_advantages_with_prefix_len'}, namespace)
-    assert namespace['run_rollout'](num_envs=1) == (1, 1)
-    actual = EventLog.from_dataset(namespace['stores'][0].to_dataset())
+    stores, advantages, next_episode_index = namespace['run_rollout'](num_envs=1, next_episode_index=0)
+    assert len(stores) == len(advantages) == next_episode_index == 1
+    actual = EventLog.from_dataset(stores[0].to_dataset())
     assert_matching_events_and_tokens(reference, actual, behavior_labels=True,
                                      tokenizer_filename='08_train_online_grpo.ipynb')

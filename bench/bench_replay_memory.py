@@ -48,7 +48,7 @@ def source_dataset(start, count, blob_size):
     return Dataset.from_dict({
         "episode_index": list(range(start, start + count)),
         "step_index": [0] * count,
-        "provider": ["sensor"] * count,
+        'descriptors': [json.dumps({'role': 'sensor'})] * count,
         "payload": [json.dumps({"id": i, "blob": blob}, separators=(",", ":"))
                     for i in range(start, start + count)],
     })

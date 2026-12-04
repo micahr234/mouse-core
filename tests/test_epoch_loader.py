@@ -1,3 +1,4 @@
+from mouse_core.data import record_environment_output
 from collections import Counter
 import numpy as np
 import pytest
@@ -17,10 +18,10 @@ def stores():
     for branch, length in enumerate([2, 3, 4, 2, 3]):
         log = EventLog(name=str(branch))
         for step in range(length):
-            log.event(provider='coordinator', episode_index=0, payload={
+            log.event(descriptors={'role': 'lifecycle'}, episode_index=0, payload={
                 'episode_start': step == 0,
             })
-            log.event(provider='environment', episode_index=0, payload={
+            record_environment_output(log,  episode_index=0, payload={
                 'terminated': step == length - 1,
                 'truncated': False,
                 'branch': branch,

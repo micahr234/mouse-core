@@ -1,19 +1,15 @@
-"""Read coordinator, agent, and environment events without changing the log."""
+"""Read lifecycle, action, observation, reward, and request events."""
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 import json
 
-from mouse_core.data.events import EventLog, EVENT_FIELDS, INDEX_FIELDS, _indices, _json
+from mouse_core.data.events import EventLog, EVENT_FIELDS, INDEX_FIELDS, _indices, _json, _descriptors
 
 
 @dataclass(frozen=True)
 class EnvironmentProtocol:
-    """Explicit payload field names; underscores have no special meaning.
-
-    Different environments may render their ending flags as model inputs or
-    keep them as metadata. Readers use exactly the names selected here.
-    """
+    """Explicit lifecycle field names; underscores have no special meaning."""
 
     episode_start: str = "episode_start"
     terminated: str = "terminated"
@@ -31,8 +27,6 @@ class EnvironmentProtocol:
 
 
 _DEFAULT_PROTOCOL = EnvironmentProtocol()
-
-
 _INDICES = {"episode_index", "step_index"}
 _COORDINATION = _INDICES | {"component", "environment_step"}
 _INNER_ENDINGS = {"inner_terminated", "inner_truncated"}
@@ -40,7 +34,7 @@ _DERIVED = {"events", "repeat_episode_start"}
 
 
 def _coordination(protocol):
-    return _COORDINATION | {protocol.episode_start}
+    return _COORDINATION | {protocol.episode_start, protocol.terminated, protocol.truncated}
 
 
 def _endings(protocol):
@@ -51,47 +45,44 @@ def _results(protocol):
     return _endings(protocol) | {"reward", "action_requested"}
 
 
-
 def _record(event, *, encoded_payload, normalized=False):
-    if not {"provider", "payload"} <= set(event):
-        raise ValueError("Expected provider/payload event records")
-    payload = event["payload"]
-    if encoded_payload and isinstance(payload, str):
-        payload = json.loads(payload)
+    if not {'descriptors', "payload"} <= set(event):
+        raise ValueError("Expected descriptor/payload event records")
+    payload, descriptors = event["payload"], event["descriptors"]
+    if encoded_payload:
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        if isinstance(descriptors, str):
+            descriptors = json.loads(descriptors)
     if not isinstance(payload, Mapping):
         raise ValueError("Environment protocol payloads must be JSON objects")
-    # Arrow fills optional envelope columns with nulls. Restore their absence
-    # so live and persisted views of sparse metadata remain identical.
     record = {key: value for key, value in event.items() if key not in INDEX_FIELDS or value is not None}
-    if normalized and type(event["provider"]) is str:
-        # EventLog owns already-normalized snapshots. Decoders only read them;
-        # Public decoders copy each returned view before it leaves this module.
+    if normalized:
         return record
-    return json.loads(_json({**record, "payload": payload}))
+    return json.loads(_json({**record, "descriptors": _descriptors(descriptors), "payload": payload}))
 
 
-def _validate_environment_payload(payload, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
-    if set(payload) & (_coordination(protocol) | _DERIVED | {"action"}):
-        raise ValueError("Environment cannot supply coordinator or agent fields")
-    for name in _endings(protocol) | {"action_requested"}:
+def _validate_environment_payload(payload, *, protocol=_DEFAULT_PROTOCOL):
+    if set(payload) & (_coordination(protocol) | _DERIVED | {"action", "reward", "action_requested"}):
+        raise ValueError("Observation cannot supply lifecycle, reward, action or request fields")
+    for name in _INNER_ENDINGS:
         if name in payload and type(payload[name]) is not bool:
             raise ValueError(f"{name} must be boolean when present")
-    if "reward" in payload and type(payload["reward"]) not in (int, float):
-        raise ValueError("Reward must be finite numeric data or absent")
 
 
-def _validate_coordinator_payload(payload, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
-    if set(payload) & (_INDICES | _results(protocol) | _DERIVED | {"action", "observation"}):
-        raise ValueError("Coordinator cannot supply environment results or actions")
-    if protocol.episode_start in payload and type(payload[protocol.episode_start]) is not bool:
-        raise ValueError(f"{protocol.episode_start} must be boolean when present")
+def _validate_lifecycle_payload(payload, *, protocol=_DEFAULT_PROTOCOL):
+    if set(payload) & (_INDICES | _INNER_ENDINGS | _DERIVED | {"action", "observation", "reward", "action_requested"}):
+        raise ValueError("Lifecycle cannot supply observations, rewards or actions")
+    for name in (protocol.episode_start, protocol.terminated, protocol.truncated):
+        if name in payload and type(payload[name]) is not bool:
+            raise ValueError(f"{name} must be boolean when present")
 
 
-def _validate_agent_payload(payload, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
-    if payload.get("action") is None:
-        raise ValueError("Agent must emit a real action")
-    if set(payload) & (_coordination(protocol) | _results(protocol) | _DERIVED):
-        raise ValueError("Agent cannot supply coordinator or environment fields")
+def _validate_action_payload(payload, *, protocol=_DEFAULT_PROTOCOL):
+    if "action" not in payload:
+        raise ValueError("Action event must contain action (null only on reset)")
+    if set(payload) & (_coordination(protocol) | _results(protocol) | _DERIVED | {"observation"}):
+        raise ValueError("Action cannot supply lifecycle or environment fields")
 
 
 def _headers(event):
@@ -101,93 +92,39 @@ def _headers(event):
     return indices
 
 
-def _split_step(events):
-    """Read one output packet with optional coordinator and agent events."""
-    providers = [event["provider"] for event in events]
-    if providers not in (["environment"], ["agent", "environment"],
-                         ["coordinator", "environment"],
-                         ["coordinator", "agent", "environment"]):
-        raise ValueError("A step must contain optional coordinator, optional agent, then one environment output")
-    coordinator = events[0] if providers[0] == "coordinator" else None
-    agent = events[-2] if len(events) > 1 and providers[-2] == "agent" else None
-    return coordinator, agent, events[-1]
+def record_environment_output(log, *, payload, descriptors=None, protocol=_DEFAULT_PROTOCOL, **indices):
+    """Record a Gym result as observation, reward, request, and lifecycle rows.
 
-
-def _frame(environment, coordinator, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
-    if environment["provider"] != "environment":
-        raise ValueError("Each step requires an environment output")
-    indices = _headers(environment)
-    control = {}
-    if coordinator is not None:
-        if coordinator["provider"] != "coordinator":
-            raise ValueError("Coordinator must precede agent and environment events")
-        if _headers(coordinator) != indices:
-            raise ValueError("Coordinator and environment sampling indices must match")
-        control = coordinator["payload"]
-        _validate_coordinator_payload(control, protocol=protocol)
-    result = environment["payload"]
-    _validate_environment_payload(result, protocol=protocol)
-    if set(result) & set(control):
-        raise ValueError("Coordinator fields collide with environment output fields")
-    if result.get("action_requested", False) and any(result.get(name, False) for name in _endings(protocol)):
-        raise ValueError("An ended episode cannot request an action")
-    return {**indices, **result, **control}
-
-
-def _validate_agent(agent, coordinator, previous, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
-    _validate_agent_payload(agent["payload"], protocol=protocol)
-    if previous is None or not previous.get("action_requested", False):
-        raise ValueError("An agent must respond to the previous environment action request")
-    if _headers(agent)["episode_index"] != previous["episode_index"]:
-        raise ValueError("Agent must belong to the requesting environment episode")
-    if coordinator is not None and _headers(agent) != _headers(coordinator):
-        raise ValueError("Agent and coordinator sampling indices must match")
-
-
-def _observation_fields(previous, agent, environment, coordinator, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
-    row = _frame(environment, coordinator, protocol=protocol)
-    new_episode = previous is None or row["episode_index"] != previous["episode_index"]
-    if new_episode:
-        if agent is not None or not row.get(protocol.episode_start, False):
-            raise ValueError(f"An episode must begin with {protocol.episode_start}=True and no agent")
-        if previous is not None and (row["episode_index"] <= previous["episode_index"]
-                                     or not (previous.get(protocol.terminated, False) or previous.get(protocol.truncated, False))):
-            raise ValueError("Cannot start a new episode before the previous episode ends")
-    else:
-        assert previous is not None
-        if row.get(protocol.episode_start, False) or previous.get(protocol.terminated, False) or previous.get(protocol.truncated, False):
-            raise ValueError("Episode reset and ending flags do not match event order")
-        if previous.get("action_requested", False) != (agent is not None):
-            raise ValueError("An action request must receive exactly one agent event")
-    if agent is not None:
-        _validate_agent(agent, coordinator, previous, protocol=protocol)
-        if _headers(agent) != _headers(environment):
-            raise ValueError("Agent and environment sampling indices must match")
-        incoming = agent["payload"]
-        if set(incoming) & set(row):
-            raise ValueError("Agent fields collide with observation fields")
-        row.update(incoming)
-    source_fields = set(EVENT_FIELDS + INDEX_FIELDS)
-    overlays = {key: value for key, value in environment.items() if key not in source_fields}
-    if set(overlays) & (set(row) | _coordination(protocol) | _results(protocol) | _DERIVED | {"action"}):
-        raise ValueError("Event overlays cannot replace observation or derived fields")
-    row.update(overlays)
-    return row
+    This writer accepts result fields, not a serialized event or a legacy log.
+    Inner episode endings are observable task state; outer endings belong to
+    lifecycle. The returned rows are exactly the snapshots appended to the log.
+    """
+    descriptors = _descriptors({} if descriptors is None else descriptors)
+    observation = {k: v for k, v in payload.items()
+                   if k not in {"reward", "action_requested", protocol.terminated, protocol.truncated}
+                   and not (k in _INNER_ENDINGS and "reward" in payload)}
+    rows = [log.event(descriptors={**descriptors, "role": "observation"}, payload=observation, **indices)]
+    if "reward" in payload:
+        rows.append(log.event(descriptors={**descriptors, "role": "reward"}, payload={"reward": payload["reward"]}, **indices))
+    trailing = {k: v for k, v in payload.items() if k in _INNER_ENDINGS}
+    if "reward" in payload and trailing:
+        rows.append(log.event(descriptors={**descriptors, "role": "observation"}, payload=trailing, **indices))
+    if "action_requested" in payload:
+        rows.append(log.event(descriptors={**descriptors, "role": "request"},
+                              payload={"action_requested": payload["action_requested"]}, **indices))
+    ending = {name: payload[name] for name in (protocol.terminated, protocol.truncated) if name in payload}
+    if ending:
+        rows.append(log.event(descriptors={**descriptors, "role": "lifecycle"}, payload=ending, **indices))
+    return rows
 
 
 def _packet_json(packet, *, payload_json=None):
     if payload_json is not None:
-        # Only owned EventLog payloads take this path. They were validated and
-        # encoded at ingestion; encode the small envelope without revisiting
-        # nested observations, maps, or other payload values.
         return "[" + ",".join(
-            "{" + ",".join(
-                json.dumps(key) + ":" + (
-                    encoded if key == "payload" else
-                    json.dumps(event[key], separators=(",", ":"), allow_nan=False)
-                )
-                for key in EVENT_FIELDS + INDEX_FIELDS if key in event
-            ) + "}"
+            "{" + ",".join(json.dumps(key) + ":" + (
+                encoded[1] if key == "payload" else encoded[0] if key == "descriptors" else
+                json.dumps(event[key], separators=(",", ":"), allow_nan=False)
+            ) for key in EVENT_FIELDS + INDEX_FIELDS if key in event) + "}"
             for event, encoded in zip(packet, payload_json, strict=True)
         ) + "]"
     return json.dumps(
@@ -196,110 +133,206 @@ def _packet_json(packet, *, payload_json=None):
     )
 
 
-def _environment_steps(events, *, require_complete=False, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
-    previous = agent = coordinator = None
+def _step_packets(events, *, protocol=_DEFAULT_PROTOCOL):
+    """Group explicit steps; unindexed streams delimit steps by their outputs."""
     normalized = isinstance(events, EventLog)
     sources = (record[0] for record in events._records) if normalized else events
+    packet, headers, has_observation = [], None, False
     for source in sources:
         event = _record(source, encoded_payload=not normalized, normalized=normalized)
-        provider = event["provider"]
-        if provider == "coordinator":
-            if coordinator is not None or agent is not None:
-                raise ValueError("Coordinator must start a step and finish with an environment output")
-            _headers(event)
-            _validate_coordinator_payload(event["payload"], protocol=protocol)
-            coordinator = event
-        elif provider == "agent":
-            if agent is not None:
-                raise ValueError("An action request can receive only one agent event")
-            _validate_agent(event, coordinator, previous, protocol=protocol)
-            agent = event
-        elif provider == "environment":
-            _validate_environment_payload(event["payload"], protocol=protocol)
-            row = _observation_fields(previous, agent, event, coordinator, protocol=protocol)
-            previous = _frame(event, coordinator, protocol=protocol)
-            yield row, [item for item in (coordinator, agent, event) if item is not None]
-            agent = coordinator = None
+        if event['descriptors'].get('role') not in ('lifecycle', 'action', 'observation', 'reward', 'request'):
+            raise ValueError('Environment protocol requires lifecycle, action, observation, reward or request roles')
+        current = _headers(event)
+        explicit = headers is not None and ("step_index" in current or "step_index" in headers)
+        boundary = packet and (
+            current != headers if explicit else
+            current["episode_index"] != headers["episode_index"] or (
+                has_observation and (
+                    event['descriptors']['role'] == "action"
+                    or event['descriptors']['role'] == "observation" and (not event["payload"] or not set(event["payload"]) <= _INNER_ENDINGS)
+                    or event['descriptors']['role'] == "lifecycle" and not any(
+                        k in event["payload"] for k in (protocol.terminated, protocol.truncated)
+                    )
+                )
+            )
+        )
+        if boundary:
+            yield packet
+            packet, has_observation = [], False
+        headers = current
+        packet.append(event)
+        has_observation |= event['descriptors']['role'] == "observation"
+    if packet:
+        yield packet
+
+
+def _read_step(packet, previous, *, protocol):
+    headers = _headers(packet[0])
+    row, action = dict(headers), None
+    seen_observation = seen_reward = seen_action = seen_ending = seen_request = False
+    source_fields, projected = set(headers), {}
+    for event in packet:
+        if _headers(event) != headers:
+            raise ValueError("All step sampling indices must match")
+        role, payload = event['descriptors']['role'], event["payload"]
+        if role == "lifecycle":
+            _validate_lifecycle_payload(payload, protocol=protocol)
+            if payload.get(protocol.episode_start, False) and (seen_observation or seen_action):
+                raise ValueError("Lifecycle episode start must precede actions and observations")
+            ending = any(name in payload for name in (protocol.terminated, protocol.truncated))
+            if ending and not seen_observation:
+                raise ValueError("Lifecycle ending must follow the observation")
+            if not ending and (seen_action or seen_observation):
+                raise ValueError("Lifecycle metadata must precede actions and observations")
+            seen_ending |= ending
+        elif role == "action":
+            _validate_action_payload(payload, protocol=protocol)
+            if seen_action or seen_observation:
+                raise ValueError("A step can contain only one action before the observation")
+            seen_action, action = True, payload.get("action")
+        elif role == "observation":
+            _validate_environment_payload(payload, protocol=protocol)
+            if seen_ending or seen_request:
+                raise ValueError("Observation cannot follow request or lifecycle ending")
+            seen_observation = True
+        elif role == "reward":
+            if not seen_observation or seen_reward or seen_ending or seen_request:
+                raise ValueError("One reward must follow the observation and precede lifecycle ending")
+            if set(payload) - {"reward", "time"} or type(payload.get("reward")) not in (int, float):
+                raise ValueError("Reward must be finite numeric data in a reward event")
+            seen_reward = True
+        elif role == "request":
+            if not seen_observation or seen_request or seen_ending:
+                raise ValueError("One request must follow the observation and reward, before lifecycle ending")
+            if set(payload) - {"action_requested", "time"} or type(payload.get("action_requested")) is not bool:
+                raise ValueError("Request must contain boolean action_requested and no observation or action fields")
+            seen_request = True
         else:
-            raise ValueError("Environment protocol requires environment, coordinator or agent providers")
-    if require_complete and (
-        previous is None or agent is not None or coordinator is not None
-        or not (previous.get(protocol.terminated, False) or previous.get(protocol.truncated, False))
-    ):
+            raise ValueError("Environment protocol requires lifecycle, action, observation, reward or request roles")
+        if (source_fields & set(payload)) - {"time"}:
+            raise ValueError("Source fields collide within a step")
+        source_fields.update(payload)
+        row.update(payload)
+        overlays = {k: v for k, v in event.items() if k not in EVENT_FIELDS + INDEX_FIELDS}
+        if set(overlays) & (source_fields | _coordination(protocol) | _results(protocol) | _DERIVED | {"action"}):
+            raise ValueError("Event overlays cannot replace observation or derived fields")
+        if role == "observation":
+            projected.update(overlays)
+    if set(projected) & source_fields:
+        raise ValueError("Event overlays cannot replace observation or derived fields")
+    row.update(projected)
+    if not seen_observation:
+        return None
+    new_episode = previous is None or headers["episode_index"] != previous["episode_index"]
+    ended = any(row.get(name, False) for name in _endings(protocol))
+    if row.get("action_requested", False) and ended:
+        raise ValueError("An ended episode cannot request an action")
+    if new_episode:
+        if action is not None or not row.get(protocol.episode_start, False):
+            raise ValueError(f"An episode must begin with {protocol.episode_start}=True and no executed action")
+        if previous is not None and (headers["episode_index"] <= previous["episode_index"] or not (
+            previous.get(protocol.terminated, False) or previous.get(protocol.truncated, False)
+        )):
+            raise ValueError("Cannot start a new episode before the previous episode ends")
+    else:
+        if row.get(protocol.episode_start, False) or previous.get(protocol.terminated, False) or previous.get(protocol.truncated, False):
+            raise ValueError("Episode reset and ending flags do not match event order")
+        if previous.get("action_requested", False) != (action is not None):
+            raise ValueError("An action request must receive exactly one executed action")
+        if "step_index" in headers and headers["step_index"] <= previous.get("step_index", -1):
+            raise ValueError("Step indices must increase within an episode")
+    return row
+
+
+def _environment_steps(events, *, require_complete=False, protocol=_DEFAULT_PROTOCOL):
+    previous, pending = None, False
+    for packet in _step_packets(events, protocol=protocol):
+        if pending:
+            raise ValueError("An unfinished step must finish with an observation")
+        row = _read_step(packet, previous, protocol=protocol)
+        if row is None:
+            pending = True
+            continue
+        previous = row
+        yield row, packet
+    if require_complete and (previous is None or pending or not (
+        previous.get(protocol.terminated, False) or previous.get(protocol.truncated, False)
+    )):
         raise ValueError("Replay ends with an incomplete episode")
 
 
-def validate_environment_events(events, *, require_complete=False, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL) -> None:
-    """Validate the environment protocol without constructing decoded snapshots.
-
-    require_complete rejects empty logs and unfinished final episodes or steps.
-    Generic EventLog/Datastore recording remains independent of this protocol.
-    """
+def validate_environment_events(events, *, require_complete=False, protocol=_DEFAULT_PROTOCOL):
     for _ in _environment_steps(events, require_complete=require_complete, protocol=protocol):
         pass
 
 
-
-def environment_decisions(events, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
-    """Yield sparse views of optional coordinator → optional agent → environment steps.
-
-    The environment requests the next action. Each source event has top-level
-    episode sampling indices. Payload fields are copied only when present;
-    no absent rewards, flags, actions, or repeat indices are reconstructed.
-    An unfinished tail stays recorded without inventing an observation.
-    """
+def environment_decisions(events, *, protocol=_DEFAULT_PROTOCOL):
+    """Read completed environment steps with explicit requests and executed actions."""
     for row, packet in _environment_steps(events, protocol=protocol):
         row["events"] = _packet_json(packet)
         yield deepcopy(row)
 
 
-
-def _latest_environment_step(log, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
+def _latest_environment_step(log, *, protocol=_DEFAULT_PROTOCOL):
     if not len(log):
         raise ValueError("The log has no completed environment observation")
+    # Locate at most two complete indexed steps. Each step can contain multiple
+    # event rows, so a fixed event-count tail would truncate valid packets.
     normalized = isinstance(log, EventLog)
-    # Capture owned records and their encodings together. Later appends cannot
-    # change which payload belongs to this completed packet.
-    records = log._records[-6:] if normalized else None
-    if records is not None:
-        tail = [_record(event, encoded_payload=False, normalized=True) for event, _ in records]
+    reverse, markers = [], []
+    for offset in range(1, len(log) + 1):
+        source = log._records[-offset][0] if normalized else log[-offset]
+        event = _record(source, encoded_payload=not normalized, normalized=normalized)
+        marker = tuple(_headers(event).items())
+        if "step_index" not in event:
+            reverse = []
+            break
+        if marker not in markers:
+            if len(markers) == 2:
+                break
+            markers.append(marker)
+        reverse.append(event)
+    if reverse:
+        packets = list(_step_packets(reversed(reverse), protocol=protocol))
+        previous = None
+        if len(packets) > 1:
+            # The preceding packet may be mid-episode. Validate its fields while
+            # supplying the request that explains its recorded action.
+            first = packets[0]
+            baseline = dict(_headers(first[0]), action_requested=any(
+                e['descriptors']['role'] == 'action' and e['payload'].get('action') is not None for e in first))
+            if any(e['descriptors']['role'] == 'lifecycle' and e['payload'].get(protocol.episode_start) for e in first):
+                baseline = None
+            else:
+                baseline.pop('step_index', None)
+            previous = _read_step(first, baseline, protocol=protocol)
+        packet = packets[-1]
+        row = _read_step(packet, previous, protocol=protocol)
     else:
-        tail = [_record(log[-offset], encoded_payload=True)
-                for offset in range(min(len(log), 6), 0, -1)]
-    if tail[-1]["provider"] != "environment":
-        raise ValueError("The latest event is not an environment observation")
-    boundaries = [index for index, event in enumerate(tail[:-1])
-                  if event["provider"] == "environment"]
-    previous = None
-    start = 0
-    if boundaries:
-        previous_end = boundaries[-1]
-        previous_start = boundaries[-2] + 1 if len(boundaries) > 1 else 0
-        previous_coordinator, _, previous_environment = _split_step(tail[previous_start:previous_end + 1])
-        previous = _frame(previous_environment, previous_coordinator, protocol=protocol)
-        start = previous_end + 1
-    coordinator, agent, environment = _split_step(tail[start:])
-    row = _observation_fields(previous, agent, environment, coordinator, protocol=protocol)
-    packet = [event for event in (coordinator, agent, environment) if event is not None]
-    encoded = [payload for _, payload in records[start:]] if records is not None else None
+        steps = list(_environment_steps(log, protocol=protocol))
+        if not steps:
+            raise ValueError("The latest step is not an environment observation")
+        row, packet = steps[-1]
+        if sum(len(p) for _, p in steps) != len(log):
+            row = None
+    if row is None:
+        raise ValueError("The latest step is not an environment observation")
+    encoded = [(descriptors, payload) for _, descriptors, payload in log._records[-len(packet):]] if normalized else None
     return row, packet, encoded
 
 
-def validate_latest_environment_step(log, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL) -> None:
-    """Validate the last completed step without copying or serializing a view."""
+def validate_latest_environment_step(log, *, protocol=_DEFAULT_PROTOCOL):
     _latest_environment_step(log, protocol=protocol)
 
 
-def latest_environment_packet(log, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL) -> str:
-    """Return only the validated latest step's source event packet as JSON."""
+def latest_environment_packet(log, *, protocol=_DEFAULT_PROTOCOL):
     _, packet, encoded = _latest_environment_step(log, protocol=protocol)
     return _packet_json(packet, payload_json=encoded)
 
 
-def latest_environment_decision(log, *, protocol: EnvironmentProtocol = _DEFAULT_PROTOCOL):
-    """Read a completed observation from at most six source events."""
+def latest_environment_decision(log, *, protocol=_DEFAULT_PROTOCOL):
     row, packet, encoded = _latest_environment_step(log, protocol=protocol)
-    row["events"] = _packet_json(packet, payload_json=encoded)
+    row['events'] = _packet_json(packet, payload_json=encoded)
     return deepcopy(row)
 
 

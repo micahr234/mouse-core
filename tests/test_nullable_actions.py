@@ -1,4 +1,5 @@
 """A nullable stored action becomes a NaN only at the tensor boundary."""
+from mouse_core.data import record_environment_output
 
 from tests._prediction_layout import fixture_head_steps
 
@@ -37,7 +38,7 @@ from tests._token_batch_helpers import IntIdTokenizer
 def tokenizer(*fields):
     return Tokenizer(
         tokenizers={"default": IntIdTokenizer()},
-        input_fields=[{"provider": "sensor", "type": "text", "format": "1", "head_output": "all"}],
+        input_fields=[{'descriptors': {'role': "sensor"}, "type": "text", "format": "1", "head_output": "all"}],
         objective_fields=[{"input_field": key} for key in fields],
     )
 
@@ -105,36 +106,36 @@ def test_augmentation_preserves_none_and_permutates_reset_value_targets():
 def reset_stream():
     log = EventLog()
     for episode in range(2):
-        log.event(provider='coordinator', episode_index=episode, payload={
+        log.event(descriptors={'role': 'lifecycle'}, episode_index=episode, payload={
             'episode_start': True,
         })
-        log.event(provider='environment', episode_index=episode, payload={
+        record_environment_output(log,  episode_index=episode, payload={
             'terminated': False,
             'truncated': False,
             "action_requested": True,
         })
-        log.event(provider='coordinator', episode_index=episode, payload={
+        log.event(descriptors={'role': 'lifecycle'}, episode_index=episode, payload={
         })
-        log.event(provider='agent', episode_index=episode, payload={
+        log.event(descriptors={'role': 'action'}, episode_index=episode, payload={
             'action': 0,
         })
-        log.event(provider='environment', episode_index=episode, payload={
+        record_environment_output(log,  episode_index=episode, payload={
             'terminated': False,
             'truncated': False,
         })
-        log.event(provider='coordinator', episode_index=episode, payload={
+        log.event(descriptors={'role': 'lifecycle'}, episode_index=episode, payload={
         })
-        log.event(provider='environment', episode_index=episode, payload={
+        record_environment_output(log,  episode_index=episode, payload={
             'terminated': False,
             'truncated': False,
             "action_requested": True,
         })
-        log.event(provider='coordinator', episode_index=episode, payload={
+        log.event(descriptors={'role': 'lifecycle'}, episode_index=episode, payload={
         })
-        log.event(provider='agent', episode_index=episode, payload={
+        log.event(descriptors={'role': 'action'}, episode_index=episode, payload={
             'action': 1,
         })
-        log.event(provider='environment', episode_index=episode, payload={
+        record_environment_output(log,  episode_index=episode, payload={
             'terminated': True,
             'truncated': False,
         })
@@ -147,7 +148,7 @@ def test_resets_persist_without_null_agent_events(tmp_path):
     reloaded = Datastore()
     reloaded.from_dataset(ds=load_from_disk(str(tmp_path / "replay")))
     assert [r.get('action') for r in list(environment_decisions(reloaded[:]))] == [None, 0, None, 1] * 2
-    actions = [json.loads(e['payload'])['action'] for e in reloaded[:] if e['provider'] == 'agent']
+    actions = [json.loads(e['payload'])['action'] for e in reloaded[:] if json.loads(e['descriptors'])['role'] == 'action']
     assert actions == [0,1]*2
     assert 'action' not in reloaded.to_dataset().column_names
 
@@ -157,9 +158,9 @@ def test_dataloader_derives_masks_without_mutating_replay(workers):
     store = reset_stream()
     before = store[:]
     loader = DataLoader(
-        stores=store, sample_ranges=environment_episode_ranges, events_budget=10,
+        stores=store, sample_ranges=environment_episode_ranges, events_budget=16,
          transform=EventTransform(encode=partial(encode_measurement, Tokenizer(
-            tokenizers={"default": IntIdTokenizer()}, input_fields=[{"provider": "sensor", "type": "text", "format": "1", "head_output": "all"}],
+            tokenizers={"default": IntIdTokenizer()}, input_fields=[{'descriptors': {'role': "sensor"}, "type": "text", "format": "1", "head_output": "all"}],
             objective_fields=[{"input_field": "action", "missing_value": None}]))), num_workers=workers, seed=4,
     )
     try:

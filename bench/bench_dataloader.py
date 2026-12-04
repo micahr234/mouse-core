@@ -19,6 +19,7 @@ synchronous loading, augmentation, tokenization, and packing stages without
 """
 
 from __future__ import annotations
+from mouse_core.data import record_environment_output
 from tensordict import TensorDict
 
 import argparse
@@ -81,15 +82,15 @@ def _stores(*, n_stores: int, steps: int) -> list[Datastore]:
             repeat_ended = repeat_step == _STEPS_PER_EPISODE - 1
             task_ended = repeat_ended and repeat == _EPISODES_PER_TASK - 1
             if within_task == 0:
-                log.event(provider="coordinator", episode_index=task, step_index=within_task, payload={
+                log.event(descriptors={'role': "lifecycle"}, episode_index=task, step_index=within_task, payload={
                     'episode_start': True,
                 })
             if repeat_step > 0:
-                log.event(provider='agent', episode_index=task, step_index=within_task, payload={
+                log.event(descriptors={'role': 'action'}, episode_index=task, step_index=within_task, payload={
                     'action': int(rng.integers(0, _MAX_ACTIONS)),
                 })
             reward = 0.0 if repeat_step == 0 else float(rng.random())
-            log.event(provider='environment', episode_index=task, step_index=within_task, payload={
+            record_environment_output(log,  episode_index=task, step_index=within_task, payload={
                 **({'action_requested': True} if not repeat_ended else {}),
                 'observation': int(rng.integers(0, _MAX_OBS)),
                 'task_index': task,
@@ -126,42 +127,42 @@ def _train_transform(*, tokenizer_source: str = "Qwen/Qwen3-0.6B", local_files_o
         input_fields=[
             {
                 "type": "text",
-                "provider": "coordinator",
+                'descriptors': {'role': "lifecycle"},
                 "input_field": "episode_start",
                 "format": episode_prompt,
             },
-            {"type": "text", "provider": "environment", "input_field": "repeat_episode_index", "format": 'episode {repeat_episode_index+1}\n'},
-            {"type": "text", "provider": "environment", "input_field": "repeat_episode_index", "format": "x"},
-            {"type": "text", "provider": "agent", "input_field": "action", "format": '{(["a", "b", "c", "d"])[action]}'},
-            {"type": "text", "provider": "environment", "input_field": "observation", "format": ',{observation}'},
+            {"type": "text", 'descriptors': {'role': "observation"}, "input_field": "repeat_episode_index", "format": 'episode {repeat_episode_index+1}\n'},
+            {"type": "text", 'descriptors': {'role': "observation"}, "input_field": "repeat_episode_index", "format": "x"},
+            {"type": "text", 'descriptors': {'role': "action"}, "input_field": "action", "format": '{(["a", "b", "c", "d"])[action]}'},
+            {"type": "text", 'descriptors': {'role': "observation"}, "input_field": "observation", "format": ',{observation}'},
             {
                 "type": "text",
-                "provider": "environment",
+                'descriptors': {'role': 'reward'},
                 "input_field": "reward",
                 "format": ',r={reward:g}',
             },
             {
                 "type": "text",
-                "provider": "environment",
+                'descriptors': {'role': "observation"},
                 "format": ",terminated",
                 "input_field": "inner_terminated",
             },
             {
                 "type": "text",
-                "provider": "environment",
+                'descriptors': {'role': "observation"},
                 "format": ",truncated",
                 "input_field": "inner_truncated",
             },
             {
                 "type": "token",
-                "provider": "environment",
+                'descriptors': {'role': 'request'},
                 "input_field": "action_requested",
                 "format": "\n",
                 "head_output": "all",
             },
             {
                 "type": "text",
-                "provider": "environment",
+                'descriptors': {'role': "observation"},
                 "input_field": ["inner_terminated", "inner_truncated"],
                 "format": "\n\n",
             },

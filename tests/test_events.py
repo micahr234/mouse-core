@@ -1,4 +1,5 @@
 """Generic event recording, explicit environment decoding, and live/replay parity."""
+from mouse_core.data import record_environment_output
 from typing import cast
 
 from tests._prediction_layout import fixture_head_steps
@@ -29,10 +30,10 @@ from tests._token_batch_helpers import IntIdTokenizer
 
 def tokenizer():
     return Tokenizer(tokenizers={"default": IntIdTokenizer()}, input_fields=[
-        dict(type="token", provider='environment', input_field='position', numeric_field='position', format='1', fourier_min=-10., fourier_max=10.),
-        dict(type="token", provider='environment', input_field='temperature', numeric_field='temperature', format='2', fourier_min=-40., fourier_max=40.),
-        dict(type='token', provider='environment', format='4', head_output="all"),
-        dict(type="token", provider='agent', input_field='action', numeric_field='action', format='3', fourier_min=0., fourier_max=2.),
+        dict(type="token", descriptors={'role': 'observation'}, input_field='position', numeric_field='position', format='1', fourier_min=-10., fourier_max=10.),
+        dict(type="token", descriptors={'role': 'observation'}, input_field='temperature', numeric_field='temperature', format='2', fourier_min=-40., fourier_max=40.),
+        dict(type='token', descriptors={'role': 'request'}, input_field='action_requested', format='4', head_output="all"),
+        dict(type="token", descriptors={'role': 'action'}, input_field='action', numeric_field='action', format='3', fourier_min=0., fourier_max=2.),
     ],
         objective_fields=[dict(input_field=name, missing_value=value) for name, value in
                           [('action', None), ('reward', 0.0), ('terminated', False), ('truncated', False)]]
@@ -48,12 +49,12 @@ def collect():
             (2, None, dict(terminated=False, truncated=False, position=1., reward=.75)),
             (3, 0, dict(terminated=True, truncated=False, position=2., reward=2.)),
         ]:
-            log.event(provider='coordinator', episode_index=episode, step_index=step, payload={
+            log.event(descriptors={'role': 'lifecycle'}, episode_index=episode, step_index=step, payload={
                 **({'episode_start': True} if step == 0 else {}),
             })
             if action is not None:
-                log.event(provider='agent', episode_index=episode, step_index=step, payload={'action': action})
-            log.event(provider='environment', episode_index=episode, step_index=step, payload={**result, 'action_requested': step in (0, 2)})
+                log.event(descriptors={'role': 'action'}, episode_index=episode, step_index=step, payload={'action': action})
+            record_environment_output(log,  episode_index=episode, step_index=step, payload={**result, 'action_requested': step in (0, 2)})
     return log
 
 
@@ -70,24 +71,24 @@ def test_generic_log_accepts_independent_providers_and_arbitrary_json_payloads(t
     payloads = [dict(temperature=21., terminated='not a control flag', reward=None),
                 [1, 2], 'ready', 3.5, False, None]
     for provider, payload in zip(('sensor', 'camera', 'operator', 'score', 'switch', 'heartbeat'), payloads):
-        assert log.event(provider=provider, payload=payload) == {'provider': provider, 'payload': payload}
+        assert log.event(descriptors={'role': provider}, payload=payload) == {'descriptors': {'role': provider}, 'payload': payload}
     dataset = log.to_dataset()
-    assert dataset.column_names == ['provider', 'payload']
+    assert dataset.column_names == ['descriptors', 'payload']
     dataset.save_to_disk(str(tmp_path / 'generic'))
     restored = EventLog.from_dataset(load_from_disk(str(tmp_path / 'generic')))
     assert restored.events == log.events
     assert restored.to_store().to_dataset().to_list() == dataset.to_list()
     assert restored[-1] == log.last_event
     assert restored[1:3] == log.events[1:3]
-    with pytest.raises(ValueError, match='environment, coordinator or agent providers'):
+    with pytest.raises(ValueError, match='lifecycle, action, observation, reward or request roles'):
         list(environment_decisions(log))
 
 
-@pytest.mark.parametrize('provider', ['', None, 4])
-def test_generic_log_rejects_invalid_provider_atomically(provider):
+@pytest.mark.parametrize('descriptors', ['', None, 1, {'': 'value'}, {1: 'value'}])
+def test_generic_log_rejects_invalid_descriptors_atomically(descriptors):
     log = EventLog()
-    with pytest.raises(ValueError, match='nonempty string'):
-        log.event(provider=provider, payload={'data': 1})
+    with pytest.raises(ValueError, match='descriptors'):
+        log.event(descriptors=descriptors, payload={'data': 1})
     assert len(log) == 0
 
 
@@ -95,7 +96,7 @@ def test_generic_log_rejects_invalid_provider_atomically(provider):
 def test_generic_log_rejects_non_json_payload_atomically(payload):
     log = EventLog()
     with pytest.raises((TypeError, ValueError)):
-        log.event(provider='sensor', payload=payload)
+        log.event(descriptors={'role': 'sensor'}, payload=payload)
     assert len(log) == 0
 
 
@@ -103,19 +104,19 @@ def test_generic_log_snapshots_inputs_returns_and_reads():
     data = np.array([2.])
     payload = {'data': data, 'reward': None}
     log = EventLog()
-    recorded = log.event(provider='sensor', payload=payload)
+    recorded = log.event(descriptors={'role': 'sensor'}, payload=payload)
     data[0] = 99.
     recorded['payload']['data'][0] = 88.
     log.events[0]['payload']['data'][0] = 77.
     log[0]['payload']['data'][0] = 66.
-    assert log.last_event == {'provider': 'sensor', 'payload': {'data': [2.], 'reward': None}}
+    assert log.last_event == {'descriptors': {'role': 'sensor'}, 'payload': {'data': [2.], 'reward': None}}
 
 
 @pytest.mark.parametrize('index', [4, np.int64(4), np.array(4), torch.tensor(4)])
 def test_sampling_headers_normalize_scalar_integers_and_omit_nulls(index):
     log = EventLog()
-    event = log.event(provider='sensor', payload={}, episode_index=index, step_index=None)
-    assert event == {'episode_index': 4, 'provider': 'sensor', 'payload': {}}
+    event = log.event(descriptors={'role': 'sensor'}, payload={}, episode_index=index, step_index=None)
+    assert event == {'episode_index': 4, 'descriptors': {'role': 'sensor'}, 'payload': {}}
     assert type(event['episode_index']) is int
     assert EventLog.from_dataset(log.to_dataset()).events == log.events
 
@@ -125,7 +126,7 @@ def test_sampling_headers_normalize_scalar_integers_and_omit_nulls(index):
 def test_noninteger_or_nonfinite_sampling_headers_are_rejected_atomically(index):
     log = EventLog()
     with pytest.raises(ValueError):
-        log.event(provider='sensor', payload={}, episode_index=index)
+        log.event(descriptors={'role': 'sensor'}, payload={}, episode_index=index)
     assert len(log) == 0
 
 
@@ -135,7 +136,7 @@ def test_sampling_headers_retain_json_integer_conversion_limit():
         pytest.skip('Interpreter integer conversion limit is disabled')
     log = EventLog()
     with pytest.raises(ValueError):
-        log.event(provider='sensor', payload={}, episode_index=10 ** digits)
+        log.event(descriptors={'role': 'sensor'}, payload={}, episode_index=10 ** digits)
     assert len(log) == 0
 
 
@@ -150,22 +151,22 @@ def test_live_decoding_normalizes_provider_string_subclasses():
             return 'overridden string conversion'
 
     log = EventLog()
-    log.event(provider=Provider('coordinator'), episode_index=0, step_index=0,
+    log.event(descriptors={'role': Provider('lifecycle')}, episode_index=0, step_index=0,
               payload={'episode_start': True})
-    log.event(provider=Provider('environment'), episode_index=0, step_index=0,
-              payload={'observation': [1], 'terminated': True})
+    log.event(descriptors={'role': Provider('observation')}, episode_index=0, step_index=0, payload={'observation': [1]})
+    log.event(descriptors={'role': Provider('lifecycle')}, episode_index=0, step_index=0, payload={'terminated': True})
     persisted = list(environment_decisions(json.loads(json.dumps(log.events))))
     assert list(environment_decisions(log)) == persisted
     assert latest_environment_decision(log) == persisted[-1]
-    assert list(environment_episode_ranges(log)) == [(0, 2)]
+    assert list(environment_episode_ranges(log)) == [(0, 3)]
 
 
 @pytest.mark.parametrize('live', [False, True])
 def test_decoded_nested_payloads_are_isolated_from_source_and_later_reads(live):
     log = EventLog()
-    log.event(provider='coordinator', episode_index=0, step_index=0,
+    log.event(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0,
               payload={'episode_start': True})
-    log.event(provider='environment', episode_index=0, step_index=0,
+    record_environment_output(log,  episode_index=0, step_index=0,
               payload={'observation': [1], 'info': {'q_star': [0., 1.]},
                        'action_requested': True})
     source = log.events
@@ -183,7 +184,7 @@ def test_raw_json_string_payload_is_not_mistaken_for_an_environment_object():
     payload = json.dumps(collect()[1]['payload'])
     log = EventLog()
     log.event(**collect()[0])
-    log.event(provider='environment', episode_index=0, step_index=0, payload=payload)
+    log.event(descriptors={'role': 'observation'}, episode_index=0, step_index=0, payload=payload)
     assert log[1]['payload'] == payload
     with pytest.raises(ValueError, match='JSON objects'):
         latest_environment_decision(log)
@@ -195,7 +196,7 @@ def test_raw_json_string_payload_is_not_mistaken_for_an_environment_object():
 def test_sparse_source_log_and_decision_alignment(tmp_path):
     log = collect()
     rows = list(environment_decisions(log))
-    assert len(log) == 20 and len(rows) == 8
+    assert len(log) == 44 and len(rows) == 8
     assert [row['step_index'] for row in rows] == [0, 1, 2, 3] * 2
     assert [row['reward'] for row in rows] == [0., .25, .75, 2.] * 2
     assert [row.get('action') for row in rows] == [None, 1, None, 0] * 2
@@ -210,7 +211,7 @@ def test_sparse_source_log_and_decision_alignment(tmp_path):
     observed = []
     for event in log:
         live.event(**event)
-        if event['provider'] == 'environment':
+        if event['descriptors']['role'] == 'lifecycle' and 'terminated' in event['payload']:
             observed.append(latest_environment_decision(live))
     assert observed == rows
 
@@ -218,21 +219,23 @@ def test_sparse_source_log_and_decision_alignment(tmp_path):
 def test_live_read_does_not_replay_history_or_see_future_agent_fields():
     log = EventLog()
     source = collect().events
-    for event in source[:7]:
-        log.event(**event)
+    for event in source:
+        if event['episode_index'] == 0 and event['step_index'] <= 2:
+            log.event(**event)
     before = latest_environment_decision(log)
-    log.event(**source[7])
-    log.event(provider='agent', episode_index=0, step_index=3, payload={'action': 0, 'old_log_prob': -.2})
-    with pytest.raises(ValueError, match='latest event'):
+    log.event(descriptors={'role': 'action'}, episode_index=0, step_index=3, payload={'action': 0, 'old_log_prob': -.2})
+    with pytest.raises(ValueError, match='latest step'):
         latest_environment_decision(log)
-    log.event(**source[9])
+    for event in source:
+        if event['episode_index'] == 0 and event['step_index'] == 3 and event['descriptors']['role'] not in ('action',) and event['payload']:
+            log.event(**event)
     row = latest_environment_decision(log)
     assert row['old_log_prob'] == -.2 and 'old_log_prob' not in before
     assert list(environment_decisions(log))[2] == before
     class TailOnly:
         def __len__(self): return len(log)
         def __getitem__(self, index):
-            assert index in (-1, -2, -3, -4, -5, -6)
+            assert -11 <= index < 0  # Two packets plus one boundary lookbehind.
             return log[index]
     assert latest_environment_decision(TailOnly()) == row
 
@@ -243,9 +246,9 @@ def test_decoder_preserves_reward_presence_without_changing_recorded_payload(rew
     original = deepcopy(payload)
     log = EventLog()
     log.event(**collect()[0])
-    log.event(provider='environment', episode_index=0, step_index=0, payload=payload)
+    record_environment_output(log,  episode_index=0, step_index=0, payload=payload)
     decision = latest_environment_decision(log)
-    assert log[1]['payload'] == original == payload
+    assert {k: v for e in log.events[1:] for k, v in e['payload'].items()} == original == payload
     assert ('reward' in decision) == ('reward' in payload)
     decision['observation'][0] = 99.
     assert log[1]['payload']['observation'] == [0.]
@@ -288,12 +291,12 @@ def test_decoder_rejects_invalid_environment_payload_without_changing_source(inv
     lambda e: e['payload'].__setitem__('step_index', 20),
     lambda e: e['payload'].__setitem__('episode_index', 20),
     lambda e: e['payload'].__setitem__('reward', 20),
-    lambda e: e.__setitem__('provider', 'unknown'),
+    lambda e: e['descriptors'].__setitem__('role', 'unknown'),
     lambda e: e['payload'].__setitem__('action', None),
 ])
 def test_decoder_rejects_invalid_agent_event(mutation):
     events = collect().events
-    mutation(events[3])
+    mutation(next(e for e in events if e['descriptors']['role'] == 'action'))
     log = EventLog()
     for event in events:
         log.event(**event)
@@ -305,14 +308,16 @@ def test_decoder_rejects_invalid_agent_event(mutation):
                                        'duplicate_coordinator', 'premature_agent'])
 def test_decoder_rejects_bad_control_order_while_log_preserves_it(bad_order):
     events = collect().events
-    if bad_order == 'duplicate': events.insert(4, deepcopy(events[3]))
-    if bad_order == 'drop': events.pop(3)
-    if bad_order == 'swap': events[3], events[4] = events[4], events[3]
-    if bad_order == 'early_reset': events = events[:2] + events[10:]
+    a = next(i for i, e in enumerate(events) if e['descriptors']['role'] == 'action')
+    if bad_order == 'duplicate': events.insert(a, deepcopy(events[a]))
+    if bad_order == 'drop': events.pop(a)
+    if bad_order == 'swap': events[a], events[a+1] = events[a+1], events[a]
+    if bad_order == 'early_reset': events = events[:5] + events[22:]
     if bad_order == 'terminal_action':
-        events.insert(10, {'provider': 'agent', 'payload': {'action': 1}})
-    if bad_order == 'duplicate_coordinator': events.insert(3, deepcopy(events[2]))
-    if bad_order == 'premature_agent': events.insert(1, {'provider': 'agent', 'payload': {'action': 1}})
+        events.insert(22, dict(descriptors={'role': 'action'}, episode_index=0, step_index=4, payload={'action': 1}))
+        events.insert(23, dict(descriptors={'role': 'observation'}, episode_index=0, step_index=4, payload={}))
+    if bad_order == 'duplicate_coordinator': events.insert(1, deepcopy(events[0]))
+    if bad_order == 'premature_agent': events.insert(1, dict(descriptors={'role': 'action'}, episode_index=0, step_index=0, payload={'action': 1}))
     log = EventLog()
     for event in events:
         log.event(**event)
@@ -366,12 +371,12 @@ def test_events_without_matching_fields_emit_no_tokens():
 
 
 @pytest.mark.parametrize('excluded,expected_ids', [
-    (['environment'], [3, 4]),
-    (['agent'], [2, 4]),
-    (['environment', 'agent'], [4]),
+    (['observation'], [3, 4]),
+    (['action'], [2, 4]),
+    (['observation', 'action'], [4]),
 ])
 def test_empty_provider_fields_explicitly_exclude_payloads(tmp_path, excluded, expected_ids):
-    fields = [field for field in tokenizer().input_fields if field.provider not in excluded or field.input_field is None]
+    fields = [field for field in tokenizer().input_fields if (field.descriptors or {}).get('role') not in excluded or field.head_output != "none"]
     tok = Tokenizer(tokenizers={"default": IntIdTokenizer()}, input_fields=fields)
     save_tokenizer(tokenizer=tok, path=tmp_path)
     loaded = load_tokenizer(repo_id_or_path=str(tmp_path), tokenizers={"default": IntIdTokenizer()})
@@ -430,8 +435,8 @@ def test_replay_loader_training_and_cached_inference(tmp_path):
 
 
 def test_consecutive_passive_outputs_keep_separate_rewards_and_action_ownership():
-    events = collect().events[:7]
-    events[3]['payload']['old_log_prob'] = -.2
+    events = [e for e in collect() if e['episode_index'] == 0 and e['step_index'] <= 2]
+    next(e for e in events if e['descriptors']['role'] == 'action')['payload']['old_log_prob'] = -.2
     log = EventLog()
     for event in events:
         log.event(**event)
@@ -451,7 +456,7 @@ def test_empty_event_log_roundtrips_with_its_schema():
 
 
 def test_flat_snapshot_datasets_are_not_accepted_as_event_logs():
-    with pytest.raises(ValueError, match='provider/payload'):
+    with pytest.raises(ValueError, match='descriptor/payload'):
         EventLog.from_dataset([{'action': None, 'observation': 1}])
 
 
@@ -459,8 +464,8 @@ def test_loader_counts_source_events_and_tokenizer_maps_readouts():
     from mouse_core.data import DataLoader
     store = collect().to_store()
     before = store.to_dataset().to_list()
-    assert len(store) == 20
-    with DataLoader(stores=store, events_budget=10,
+    assert len(store) == 44
+    with DataLoader(stores=store, events_budget=22,
                     sample_ranges=environment_episode_ranges, transform=tokenizer().encode, num_workers=0, seed=3) as loader:
         inputs, data = loader.next_batch()
         groups = data["sequence_ids"]
@@ -486,16 +491,16 @@ def test_loader_index_overlay_follows_environment_readouts_without_altering_sour
         objective_fields=[dict(input_field='source_offset'),
                           dict(input_field='episode_index', output_field='source_episode_index')],
     )
-    with DataLoader(stores=store, events_budget=10,
-                    sample_ranges=lambda dataset: [(10, 20)], index_field='source_offset',
+    with DataLoader(stores=store, events_budget=22,
+                    sample_ranges=lambda dataset: [(22, 44)], index_field='source_offset',
                     transform=decode, num_workers=0, seed=3) as loader:
         inputs, data = loader.next_batch()
-    assert data['source_offset'].tolist() == [11, 14, 16, 19]
+    assert data['source_offset'].tolist() == [26, 32, 37, 43]
     assert 'source_step_index' not in data
     assert data['source_episode_index'].tolist() == [1] * 4
     assert observed
     for events in observed:
-        assert [event['source_offset'] for event in events] == list(range(10, 20))
+        assert [event['source_offset'] for event in events] == list(range(22, 44))
         assert all('source_offset' not in event['payload'] for event in events)
     assert store[:] == before
 
@@ -505,7 +510,7 @@ def test_loader_index_overlay_cannot_overwrite_decoded_fields(name):
     from mouse_core.data import DataLoader
     store = collect().to_store()
     before = store[:]
-    with DataLoader(stores=store, events_budget=10,
+    with DataLoader(stores=store, events_budget=22,
                     sample_ranges=environment_episode_ranges, index_field=name,
                     transform=EventTransform(encode=lambda row: _step(tokenizer(), row)), num_workers=0, seed=3) as loader:
         with pytest.raises(ValueError, match='overlays cannot replace'):
@@ -516,14 +521,18 @@ def test_loader_index_overlay_cannot_overwrite_decoded_fields(name):
 def test_provider_ownership_and_episode_headers_survive_persistence():
     log = collect()
     for event in log:
-        provider, payload = event['provider'], event['payload']
-        if provider == 'agent':
+        provider, payload = event['descriptors']['role'], event['payload']
+        if provider == 'action':
             assert set(payload) == {'action'}
-        elif provider == 'environment':
+        elif provider == 'observation':
             assert not {'episode_index', 'step_index', 'episode_start'} & payload.keys()
+        elif provider == 'request':
+            assert set(payload) == {'action_requested'}
+        elif provider == 'reward':
+            assert set(payload) == {'reward'}
         else:
-            assert provider == 'coordinator'
-            assert set(payload) <= {'episode_start'}
+            assert provider == 'lifecycle'
+            assert set(payload) <= {'episode_start', 'terminated', 'truncated'}
         assert 'episode_index' in event and 'step_index' in event
     rows = list(environment_decisions(log.to_dataset()))
     assert [(row['episode_index'], index % 4, row.get('action')) for index, row in enumerate(rows)] == [
@@ -544,34 +553,25 @@ def test_mutating_a_readout_cannot_change_subsequent_decoding():
 def test_pending_request_and_agent_wait_for_result_without_replaying_history():
     log = EventLog()
     for event in collect().events[:5]:
-        if event['provider'] == 'environment':
-            event['payload']['action_requested'] = True
         log.event(**event)
     completed = list(environment_decisions(log))
-    log.event(provider='coordinator', episode_index=0, payload={})
+    log.event(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=1, payload={})
     for pending in (None, {'action': 2}):
         if pending is not None:
-            log.event(provider='agent', episode_index=0, payload=pending)
+            log.event(descriptors={'role': 'action'}, episode_index=0, step_index=1, payload=pending)
         assert list(environment_decisions(log)) == completed
         assert list(environment_decisions(log.to_dataset())) == completed
-        with pytest.raises(ValueError, match='latest event'):
+        with pytest.raises(ValueError, match='latest step'):
             latest_environment_decision(log)
-    log.event(provider='environment', episode_index=0, payload={
+    record_environment_output(log, episode_index=0, step_index=1, payload={
         'observation': 3, 'reward': 4., 'terminated': True, 'truncated': False,
     })
-
-    class TailOnly:
-        def __len__(self): return len(log)
-        def __getitem__(self, index):
-            assert -6 <= index < 0
-            return log[index]
-
-    row = latest_environment_decision(TailOnly())
+    row = latest_environment_decision(log)
     assert row == list(environment_decisions(log))[-1]
     assert 'action_requested' not in row and row['terminated']
     assert row['action'] == 2 and row['reward'] == 4.
-    assert [event['provider'] for event in json.loads(row['events'])] == [
-        'coordinator', 'agent', 'environment',
+    assert [event['descriptors']['role'] for event in json.loads(row['events'])] == [
+        'lifecycle', 'action', 'observation', 'reward', 'lifecycle',
     ]
 
 
@@ -585,6 +585,8 @@ def test_sparse_rewards_and_flags_preserve_views_tokens_and_sampling():
             key: value for key, value in event['payload'].items()
             if not (key in false_flags and value is False or key == 'reward' and value == 0)
         }
+        if event['descriptors']['role'] in ('reward', 'lifecycle') and not event['payload']:
+            continue
         sparse.event(**event)
     original = sparse.events
     dense_rows = list(environment_decisions(dense))
@@ -599,16 +601,16 @@ def test_sparse_rewards_and_flags_preserve_views_tokens_and_sampling():
         np.testing.assert_array_equal(left.token_ids, right.token_ids)
         np.testing.assert_array_equal(left.numeric_values, right.numeric_values)
         assert left.objective_fields == right.objective_fields
-    assert list(environment_episode_ranges(sparse.to_dataset())) == [(0, 10), (10, 20)]
+    assert list(environment_episode_ranges(sparse.to_dataset())) == [(0, len(sparse) // 2), (len(sparse) // 2, len(sparse))]
     assert latest_environment_decision(sparse) == sparse_rows[-1]
     assert sparse.events == original
-    assert sparse[8]['payload']['action'] == 0
+    assert [e['payload']['action'] for e in sparse if e['descriptors']['role'] == 'action'] == [1, 0, 1, 0]
 
 
 def test_episode_header_groups_events_with_logged_steps():
     from mouse_core.data import DataLoader
     store = collect().to_store()
-    with DataLoader(stores=store, sample_field='episode_index', events_budget=10,
+    with DataLoader(stores=store, sample_field='episode_index', events_budget=22,
                      transform=tokenizer().encode,
                     num_workers=0, seed=3) as loader:
         inputs, labels = loader.next_batch()
@@ -626,18 +628,18 @@ def test_episode_header_groups_events_with_logged_steps():
 def test_invalid_sampling_headers_are_rejected_before_append(metadata):
     log = EventLog()
     with pytest.raises(ValueError):
-        log.event(provider='sensor', payload={}, **metadata)
+        log.event(descriptors={'role': 'sensor'}, payload={}, **metadata)
     assert len(log) == 0
 
 
 def test_generic_and_indexed_events_keep_their_metadata_through_arrow():
     log = EventLog()
-    log.event(provider='sensor', payload='before')
-    log.event(provider='sensor', payload='during', episode_index=2)
-    assert list(log[-1]) == ['episode_index', 'provider', 'payload']
-    assert log.to_dataset().column_names == ['episode_index', 'provider', 'payload']
-    assert log.to_store().columns == ['episode_index', 'provider', 'payload']
-    assert log.to_store().to_dataset().column_names == ['episode_index', 'provider', 'payload']
+    log.event(descriptors={'role': 'sensor'}, payload='before')
+    log.event(descriptors={'role': 'sensor'}, payload='during', episode_index=2)
+    assert list(log[-1]) == ['episode_index', 'descriptors', 'payload']
+    assert log.to_dataset().column_names == ['episode_index', 'descriptors', 'payload']
+    assert log.to_store().columns == ['episode_index', 'descriptors', 'payload']
+    assert log.to_store().to_dataset().column_names == ['episode_index', 'descriptors', 'payload']
     restored = EventLog.from_dataset(log.to_store().to_dataset())
     assert restored.events == log.events
 
@@ -648,15 +650,15 @@ def test_omitting_empty_coordinators_preserves_views_tokens_and_sampling():
     sparse = EventLog()
     live = []
     for event in dense:
-        if event['provider'] == 'coordinator' and not event['payload']:
+        if event['descriptors']['role'] == 'lifecycle' and not event['payload']:
             continue
         sparse.event(**event)
-        if event['provider'] == 'environment':
+        if event['descriptors']['role'] == 'lifecycle' and 'terminated' in event['payload']:
             live.append(latest_environment_decision(sparse))
     replay = list(environment_decisions(sparse.to_dataset()))
     assert live == replay
-    assert len(sparse) == 14
-    assert [len(json.loads(row['events'])) for row in replay] == [2, 2, 1, 2] * 2
+    assert len(sparse) == 38
+    assert [len(json.loads(row['events'])) for row in replay] == [5, 5, 4, 5] * 2
     encode = tokenizer()
     for before, after in zip(environment_decisions(dense), replay, strict=True):
         assert {k: v for k, v in before.items() if k != 'events'} == {
@@ -666,7 +668,7 @@ def test_omitting_empty_coordinators_preserves_views_tokens_and_sampling():
         np.testing.assert_array_equal(old.token_ids, new.token_ids)
         np.testing.assert_array_equal(old.numeric_values, new.numeric_values)
         assert old.objective_fields == new.objective_fields
-    with DataLoader(stores=sparse.to_store(), sample_field='episode_index', events_budget=7,
+    with DataLoader(stores=sparse.to_store(), sample_field='episode_index', events_budget=19,
                      transform=encode.encode, num_workers=0, seed=3) as loader:
         inputs, labels = loader.next_batch()
     assert labels["sequence_ids"].shape[0] == 4
@@ -675,11 +677,11 @@ def test_omitting_empty_coordinators_preserves_views_tokens_and_sampling():
 
 @pytest.mark.parametrize('invalid', ['wrong_agent_episode', 'coordinator_after_agent', 'missing_start'])
 def test_optional_coordinator_does_not_weaken_order_or_episode_validation(invalid):
-    events = [event for event in collect() if event['provider'] != 'coordinator' or event['payload']]
+    events = [event for event in collect() if event['descriptors']['role'] != 'lifecycle' or event['payload']]
     if invalid == 'wrong_agent_episode':
         events[2]['episode_index'] = 3
     elif invalid == 'coordinator_after_agent':
-        events.insert(3, {'provider': 'coordinator', 'episode_index': 0, 'payload': {'component': 0}})
+        events.insert(3, {'descriptors': {'role': 'lifecycle'}, 'episode_index': 0, 'payload': {'component': 0}})
     else:
         events.pop(0)
     log = EventLog()

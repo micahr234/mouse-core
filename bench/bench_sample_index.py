@@ -95,11 +95,11 @@ def main():
         store[positions], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     tokenizer = Tokenizer(tokenizers={"text": "Qwen/Qwen3-0.6B"}, hub_kwargs={"local_files_only": True},
         input_fields=[
-            dict(type="text", provider="environment", input_field="repeat_episode_index", format="episode {repeat_episode_index} x"),
-            dict(type="text", provider="agent", input_field="action", format="{action}"),
-            dict(type="text", provider="environment", input_field="observation", format=",{observation}"),
-            dict(type="text", provider="environment", input_field="reward", format=",r={reward}"),
-            dict(type="token", provider="environment", input_field="action_requested", format="\n", head_output="all"),
+            dict(type="text", descriptors={'role': "observation"}, input_field="repeat_episode_index", format="episode {repeat_episode_index} x"),
+            dict(type="text", descriptors={'role': "action"}, input_field="action", format="{action}"),
+            dict(type="text", descriptors={'role': "observation"}, input_field="observation", format=",{observation}"),
+            dict(type="text", descriptors={'role': 'reward'}, input_field="reward", format=",r={reward}"),
+            dict(type="token", descriptors={'role': 'request'}, input_field="action_requested", format="\n", head_output="all"),
         ], objective_fields=[
             dict(input_field="action", missing_value=None),
             dict(input_field="reward", missing_value=0.),
@@ -121,7 +121,7 @@ def main():
     def sample_eligible(events):
         """Train only on episodes with a recorded final environment result."""
         last = events[-1]
-        return last["provider"] == "environment" and (
+        return last['descriptors']['role'] == "lifecycle" and (
             last["payload"].get('_terminated') is True
             or last["payload"].get('_truncated') is True
         )
@@ -190,9 +190,9 @@ def main():
             appended = dataset.select(range(int(start), int(end)))
             for event_batch in appended.iter(batch_size=8192):
                 events: Any = event_batch
-                trial_store.extend(dict(provider=provider, episode_index=new_id, step_index=step,
+                trial_store.extend(dict(descriptors=json.loads(descriptors), episode_index=new_id, step_index=step,
                                         payload=json.loads(payload))
-                                   for provider, step, payload in zip(events['provider'], events['step_index'], events['payload']))
+                                   for descriptors, step, payload in zip(events['descriptors'], events['step_index'], events['payload']))
             started = time.perf_counter()
             rebuilt.refresh()
             result['append_refresh_seconds'] = time.perf_counter()-started

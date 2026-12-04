@@ -30,7 +30,7 @@ def _tok_in(
     *names: str, head_output: str | None = None
 ) -> list[dict[str, Any]]:
     fields: list[dict[str, Any]] = [
-        {"provider": "sensor",
+        {'descriptors': {'role': "sensor"},
             "type": "text",
             "input_field": name,
             "format": "{" + name + "}",
@@ -43,7 +43,7 @@ def _tok_in(
         for field in fields
     ):
         fields.append(
-            {"provider": "sensor",
+            {'descriptors': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -87,13 +87,13 @@ def test_tokenizer_output_defaults_to_input() -> None:
 def test_tokenizer_renames_objective_fields() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {"provider": "sensor",
+            {'descriptors': {'role': "sensor"},
                 "type": "text",
                 "input_field": "act",
                 "format": '{act}',
                 "head_output": "all",
             },
-            {"provider": "sensor",
+            {'descriptors': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",

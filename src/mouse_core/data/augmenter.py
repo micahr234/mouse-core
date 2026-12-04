@@ -97,8 +97,7 @@ class SequenceAugmentFieldSpec:
     ``output_field`` defaults to ``input_field``. Different names write
     outputs and leave inputs.
     Augmentation ``type`` values describe raw-data behavior, not embedding.
-    ``provider=None`` matches any event; a string filters the field to that
-    provider. Use ``Augmenter.events`` before ``Tokenizer.encode``.
+    ``descriptors=None`` matches any event; a mapping filters by its keys. Use ``Augmenter.events`` before ``Tokenizer.encode``.
     Optional fields do not create missing payload values.
 
     For ``type='discrete_permute'``, ``input_field`` values are
@@ -116,7 +115,7 @@ class SequenceAugmentFieldSpec:
 
     type: Literal["discrete", "discrete_permute", "linear", "image"]
     input_field: str | Sequence[str]
-    provider: str | None = None
+    descriptors: Mapping[str, Any] | None = None
     output_field: str | Sequence[str] | None = None
     input_vector_field: str | Sequence[str] | None = None
     output_vector_field: str | Sequence[str] | None = None
@@ -137,8 +136,9 @@ class SequenceAugmentFieldSpec:
     mask_value: Any = None
 
     def __post_init__(self) -> None:
-        if self.provider is not None and (not isinstance(self.provider, str) or not self.provider):
-            raise ValueError("provider must be a nonempty string or None")
+        if self.descriptors is not None:
+            from mouse_core.data.events import _descriptors
+            object.__setattr__(self, "descriptors", _descriptors(self.descriptors))
         kind = self.type.lower()
         if kind not in ("discrete", "discrete_permute", "linear", "image"):
             raise ValueError(
@@ -290,8 +290,7 @@ class Augmenter:
     """Augment sparse event payloads or individual legacy row dictionaries.
 
     ``events(events)`` preserves the source envelope and transforms each
-    payload independently. Field ``provider=None`` matches all events, while
-    named providers limit a transform. Missing or ``None`` fields are skipped.
+    payload independently. Omitted descriptor filters match all events; supplied keys limit a transform. Missing or ``None`` fields are skipped.
     Compose ``augmenter.events`` with
     ``tokenizer.encode``; reseeding is forwarded through bound methods.
 
@@ -352,14 +351,15 @@ class Augmenter:
         clone._tls.__dict__.update(deepcopy(self._tls.__dict__, memo))
         return clone
 
-    def __call__(self, step: dict, *, provider: str | None = None) -> dict:
+    def __call__(self, step: dict, *, descriptors: Mapping[str, Any] | None = None) -> dict:
         """Return an augmented copy of ``step``."""
         if not (self.enabled and any(spec.is_active() for spec in self.fields)):
             return step
         row = dict(step)
         draws = self._draws_for_step(row)
         for index, spec in enumerate(self.fields):
-            if spec.provider is not None and spec.provider != provider:
+            if any(k not in (descriptors or {}) or descriptors[k] != v
+                   for k, v in (spec.descriptors or {}).items()):
                 continue
             draw = draws[index]
             mask_this_step = self._sample_mask(spec)
@@ -390,7 +390,7 @@ class Augmenter:
             payload = event["payload"]
             if self.seed_field in payload:
                 raise ValueError("Event augmentation seed must come from the event envelope")
-            row = self({**payload, self.seed_field: event[self.seed_field]}, provider=event["provider"])
+            row = self({**payload, self.seed_field: event[self.seed_field]}, descriptors=event['descriptors'])
             row.pop(self.seed_field, None)
             result.append({**event, "payload": row})
         return result

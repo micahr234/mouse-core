@@ -194,9 +194,9 @@ def test_sequential_notebook_collects_and_trains(mode, monkeypatch, tmp_path):
         assert namespace["tracker"].step_index == 2 * episode_steps
         assert namespace["tracker"].ended
         events = namespace["store"][:]
-        assert all(set(event) == {"provider", "payload", "episode_index", "step_index"} for event in events)
+        assert all(set(event) == {'descriptors', "payload", "episode_index", "step_index"} for event in events)
         assert all(not {"torque", "shoulder_torque", "elbow_torque"} & json.loads(event["payload"]).keys()
-                   for event in events if event["provider"] == "environment")
+                   for event in events if event['descriptors']['role'] == "observation")
         observation_fields = (
             "shoulder_cos", "elbow_cos", "shoulder_sin", "elbow_sin",
             "target_x", "target_y", "shoulder_velocity", "elbow_velocity",
@@ -206,7 +206,7 @@ def test_sequential_notebook_collects_and_trains(mode, monkeypatch, tmp_path):
         for index, row in enumerate(history):
             assert "observation" not in row
             assert [row[field] for field in observation_fields] == physical_episode[index // 2].tolist()
-        for index, event in enumerate(event for event in events if event['provider'] == 'agent'):
+        for index, event in enumerate(event for event in events if event['descriptors']['role'] == 'action'):
             payload = json.loads(event['payload'])
             field = ("shoulder_torque", "elbow_torque")[index % 2]
             assert set(payload) == {"action", field}

@@ -2,7 +2,7 @@
 
 I/O
 ---
-* ``tokenizer(event)`` emits token arrays from one provider/payload event.
+* ``tokenizer(event)`` emits token arrays from one descriptor/payload event.
 * ``tokenizer.encode(events)`` assembles complete steps by their markers.
 
 All fields emit into one token-ID stream, with ``tokenizer_ids`` selecting
@@ -85,8 +85,8 @@ class Tokenizer:
     """Encode each event using an ordered field list, then assemble marked steps.
 
     ``tokenizer(event)`` returns an event's token arrays, possibly empty. It does
-    not interpret provider roles. An omitted ``provider`` matches every provider;
-    a name filters events to that provider. ``input_field`` optionally filters
+    not impose a descriptor schema. Omitted ``descriptors`` match every event;
+    a mapping filters events by matching all supplied descriptor keys. ``input_field`` optionally filters
     payload names (one name or a list); formats use those names directly. ``head_output="all"`` marks
     exactly the tokens that field emits, including optional special tokens.
     Matching fields emit in ``input_fields`` order, regardless of payload key
@@ -118,13 +118,13 @@ class Tokenizer:
     for chunks that can end mid-step, and explicitly flush a completed tail.
 
     Objective fields select payload fields or envelope metadata. A qualified
-    name such as ``agent.action`` selects one provider's payload. Repeated
+    name such as ``action.action`` selects one role's payload. Repeated
     labels use the last value in the step. Missing defaults apply only when
     the complete step has no value. No labels or metadata are implicit inputs.
     """
 
     def __init__(self, *, tokenizers: Mapping[str, Any], input_fields, step_field="step_index",
-                 episode_field="episode_index", objective_fields=None, hub_kwargs=None):
+                 episode_field="episode_index", objective_fields=None, hub_kwargs=None, numeric_encoders=None):
         if not isinstance(tokenizers, Mapping) or not tokenizers:
             raise TypeError("tokenizers must be a nonempty dictionary of names to backends")
         if any(not isinstance(name, str) or not name for name in tokenizers):
@@ -133,16 +133,22 @@ class Tokenizer:
         self.step_field = step_field
         self.episode_field = episode_field
         self.objective_fields, self.objective_missing_values = _objective_config(objective_fields)
+        self.numeric_encoders = deepcopy(dict(numeric_encoders or {}))
+        for name, bounds in self.numeric_encoders.items():
+            if not isinstance(name, str) or not name or not isinstance(bounds, Mapping) or set(bounds) != {"min", "max"}:
+                raise ValueError("numeric_encoders must map names to explicit min/max bounds")
+            low, high = bounds["min"], bounds["max"]
+            if (type(low) not in (int, float) or type(high) not in (int, float)
+                    or not math.isfinite(low) or not math.isfinite(high) or not low < high
+                    or not math.isfinite(high-low)):
+                raise ValueError("Numeric encoders require finite increasing physical bounds")
         self.input_fields = tuple(field if isinstance(field, TokenizerModalitySpec) else TokenizerModalitySpec(**field)
                                   for field in input_fields)
         _, meta = resolve_tokenizer_modalities(self.input_fields)
         self._meta = tuple(enumerate(meta))
-        self._wildcard_meta = tuple((index, item) for index, item in self._meta if item.spec.provider is None)
-        self._provider_meta = {
-            provider: tuple((index, item) for index, item in self._meta
-                            if item.spec.provider is None or item.spec.provider == provider)
-            for provider in {spec.provider for spec in self.input_fields if spec.provider is not None}
-        }
+        self._descriptor_keys = tuple(sorted({key for spec in self.input_fields
+                                              for key in (spec.descriptors or {})}))
+        self._descriptor_meta = {}
         sources = dict(tokenizers)
         self.tokenizer_names = tuple(sorted(sources))
         default = "default" if "default" in sources else self.tokenizer_names[0] if len(sources) == 1 else None
@@ -168,9 +174,10 @@ class Tokenizer:
                 raise TypeError(f"Tokenizer {name!r} must be a callable backend or pretrained identifier")
             self.tokenizers[name] = source
         # Identity belongs to the source input field, not its value or token ID.
-        field_keys = [json.dumps([spec.provider, spec.numeric_field], separators=(",", ":"))
+        field_keys = [("encoder:" + spec.numeric_encoder if spec.numeric_encoder else json.dumps([spec.descriptors, spec.numeric_field], separators=(",", ":")))
                       if spec.numeric_field is not None else None for spec in self.input_fields]
         self.numeric_field_names = tuple(dict.fromkeys(key for key in field_keys if key is not None))
+        self.numeric_field_names = tuple(dict.fromkeys((*self.numeric_field_names, *("encoder:" + name for name in self.numeric_encoders))))
         self._numeric_routes = tuple(-1 if key is None else self.numeric_field_names.index(key)
                                      for key in field_keys)
         self._backends = tuple(self.tokenizers[name] for name in field_tokenizers)
@@ -183,20 +190,42 @@ class Tokenizer:
                 self.special_token_ids[name] = ids
         encoders = {name: _TextEncoder(backend) for name, backend in self.tokenizers.items()}
         self._text_encoders = tuple(encoders[name] for name in field_tokenizers)
+        self._addition_width = max((len(spec.embeddings) for spec in self.input_fields), default=0)
+        self._addition_encoders = encoders
+        for spec in self.input_fields:
+            if spec.numeric_encoder is not None:
+                limits = self.numeric_encoders.get(spec.numeric_encoder)
+                if limits != {"min": spec.fourier_min, "max": spec.fourier_max}:
+                    raise ValueError("Field numeric bounds must match its selected encoder")
+            for component in spec.embeddings:
+                if component.type == "token" and component.tokenizer not in sources:
+                    raise ValueError(f"Unknown embedding tokenizer {component.tokenizer!r}")
+                if component.type == "numeric" and component.encoder not in self.numeric_encoders:
+                    raise ValueError(f"Unknown numeric encoder {component.encoder!r}")
 
     def __call__(self, event: Mapping, *, context=None) -> dict[str, np.ndarray]:
         """Encode matching fields from one decoded event, without adding a step."""
-        if not isinstance(event, Mapping) or not {"provider", "payload"} <= event.keys():
-            raise TypeError("Tokenizer expects a provider/payload event")
-        provider = event["provider"]
-        if not isinstance(provider, str) or not provider.strip():
-            raise ValueError("Event provider must be a specific nonempty string")
-        meta = self._provider_meta.get(provider, self._wildcard_meta)
+        if not isinstance(event, Mapping) or not {'descriptors', "payload"} <= event.keys():
+            raise TypeError("Tokenizer expects a descriptor/payload event")
+        descriptors = event["descriptors"]
+        if not isinstance(descriptors, Mapping):
+            raise ValueError("Event descriptors must be a JSON object")
+        # Only filtering keys affect routing; timestamps do not grow this cache.
+        key = json.dumps({k: descriptors[k] for k in self._descriptor_keys if k in descriptors},
+                         sort_keys=True, separators=(",", ":"), allow_nan=False)
+        meta = self._descriptor_meta.get(key)
+        if meta is None:
+            meta = tuple((i, item) for i, item in self._meta
+                         if all(k in descriptors and descriptors[k] == v
+                                for k, v in (item.spec.descriptors or {}).items()))
+            if len(self._descriptor_meta) >= 1024:
+                self._descriptor_meta.clear()
+            self._descriptor_meta[key] = meta
         payload = event["payload"]
         if meta and not isinstance(payload, Mapping):
             raise TypeError("Configured event input fields require an object payload")
-        values = _tokenize_fields(row=payload, meta=meta, tokenizers=self._backends,
-                                  tokenizer_routes=self._routes, numeric_routes=self._numeric_routes, text_encoders=self._text_encoders, context=context)
+        values = _tokenize_fields(row=payload, descriptors=descriptors, meta=meta, tokenizers=self._backends,
+                                  tokenizer_routes=self._routes, numeric_routes=self._numeric_routes, text_encoders=self._text_encoders, additions=self, context=context)
         return values
 
     def stream(self, *, include_objectives: bool = True, context=None) -> EventTokenStream:
@@ -231,6 +260,8 @@ class Tokenizer:
         if not steps:
             inputs.set_non_tensor("tokenizer_names", self.tokenizer_names)
             inputs.set_non_tensor("numeric_field_names", self.numeric_field_names)
+            for name in ("embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids"):
+                inputs[name] = torch.empty((0, self._addition_width), dtype=inputs[name].dtype)
         return inputs, objective_data
 
 
@@ -251,12 +282,13 @@ class EventTokenStream:
         self._labels: dict[str, Any] = {}
 
     def push(self, event: Mapping, *, encoded_payload: bool = False) -> StepTokens | None:
-        if not isinstance(event, Mapping) or not {"provider", "payload"} <= event.keys():
-            raise TypeError("Tokenizer expects a provider/payload event")
+        if not isinstance(event, Mapping) or not {'descriptors', "payload"} <= event.keys():
+            raise TypeError("Tokenizer expects a descriptor/payload event")
         event = {key: value for key, value in event.items()
                  if key not in INDEX_FIELDS or value is not None}
-        if encoded_payload and isinstance(event["payload"], str):
-            event = {**event, "payload": json.loads(event["payload"])}
+        if encoded_payload:
+            event = {**event, **{k: json.loads(event[k]) for k in ("descriptors", "payload")
+                               if isinstance(event[k], str)}}
         piece = self.tokenizer(event, context=self.context)
         boundary = replace(self._boundary)
         changed = boundary.advance(event)
@@ -267,8 +299,8 @@ class EventTokenStream:
         if self.include_objectives:
             payload = event["payload"]
             for name, _ in self.tokenizer.objective_fields:
-                provider, separator, field = name.partition(".")
-                if separator and provider == event["provider"] and isinstance(payload, Mapping):
+                role, separator, field = name.partition(".")
+                if separator and role == event["descriptors"].get("role") and isinstance(payload, Mapping):
                     if field in payload:
                         labels[name] = deepcopy(payload[field])
                 elif not separator:
@@ -288,7 +320,7 @@ class EventTokenStream:
     def _finish(self) -> StepTokens:
         pieces = self._pieces
         values = {name: np.concatenate([piece[name] for piece in pieces]) for name in
-                  ("token_ids", "numeric_values", "numeric_mask", "head_mask", "field_start_mask", "field_end_mask", "tokenizer_ids", "position_values", "position_mask", "numeric_field_ids")}
+                  ("token_ids", "numeric_values", "numeric_mask", "head_mask", "field_start_mask", "field_end_mask", "tokenizer_ids", "position_values", "position_mask", "numeric_field_ids", "embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids")}
         objective = copy_keep_fields(self._labels,
                                     self.tokenizer.objective_fields if self.include_objectives else (),
                                     missing_values=self.tokenizer.objective_missing_values)
@@ -527,7 +559,7 @@ def _image_token_ids(image_tokenizer: Any, value: Any, *, in_name: str) -> list[
     return img_ids
 
 
-def _tokenize_fields(*, row, meta, tokenizers, tokenizer_routes, numeric_routes, text_encoders, context=None):
+def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, numeric_routes, text_encoders, additions, context=None):
     token_ids: list[int] = []
     tokenizer_ids: list[int] = []
     numeric_values: list[float] = []
@@ -538,13 +570,14 @@ def _tokenize_fields(*, row, meta, tokenizers, tokenizer_routes, numeric_routes,
     numeric_field_ids: list[int] = []
     position_values: list[float] = []
     position_mask: list[bool] = []
+    component_tokens, component_tables, component_values, component_numeric = [], [], [], []
 
     def _emit(
         emitted_ids: list[int], *, spec: TokenizerModalitySpec, field_id: int,
         head_output: str = "none",
     ) -> None:
         _require_max_tokens(spec, emitted_ids)
-        position = row.get(spec.position_field) if spec.position_field is not None else None
+        position = descriptors.get(spec.position_field) if spec.position_field is not None else None
         if position is not None:
             position = unwrap_scalar(position)
             if isinstance(position, bool) or not isinstance(position, (int, float)) or not math.isfinite(position):
@@ -556,10 +589,46 @@ def _tokenize_fields(*, row, meta, tokenizers, tokenizer_routes, numeric_routes,
                 raise ValueError("Scaled position must be finite")
         numeric_value = _numeric_scaled(spec, row)
         is_numeric = numeric_value is not None
-        value = 0.0 if numeric_value is None else numeric_value
+        ids, tables, numbers, routes = ([-1] * additions._addition_width, [-1] * additions._addition_width,
+                                         [0.] * additions._addition_width, [-1] * additions._addition_width)
+        for j, component in enumerate(spec.embeddings):
+            value = None
+            if component.source is not None:
+                value = {"descriptors": descriptors, "payload": row}
+                try:
+                    for key in component.source:
+                        value = value[key]
+                except (KeyError, IndexError, TypeError):
+                    if component.optional:
+                        continue
+                    raise ValueError(f"Missing embedding source {component.source}") from None
+                if value is None:
+                    if component.optional:
+                        continue
+                    raise ValueError(f"Null embedding source {component.source}")
+            if component.type == "token":
+                rendered = component.format.format(value=value)
+                encoded = additions._addition_encoders[component.tokenizer](rendered)
+                if len(encoded) != 1:
+                    raise ValueError("Embedding additions must produce exactly one token")
+                backend = additions.tokenizers[component.tokenizer]
+                if getattr(backend, "unk_token_id", None) == encoded[0]:
+                    raise ValueError(f"Unknown categorical embedding value: {rendered!r}")
+                ids[j], tables[j] = encoded[0], additions.tokenizer_names.index(component.tokenizer)
+            else:
+                value = unwrap_scalar(value)
+                limits = additions.numeric_encoders[component.encoder]
+                if (type(value) not in (int, float) or not math.isfinite(value)
+                        or not limits["min"] <= value < limits["max"]):
+                    raise ValueError(f"Embedding value outside physical bounds for {component.encoder}")
+                numbers[j] = 2 * ((value - limits["min"]) / (limits["max"] - limits["min"])) - 1
+                routes[j] = additions.numeric_field_names.index("encoder:" + component.encoder)
+        for target, vector in ((component_tokens, ids), (component_tables, tables),
+                               (component_values, numbers), (component_numeric, routes)):
+            target.extend([vector] * len(emitted_ids))
         token_ids.extend(emitted_ids)
         tokenizer_ids.extend([tokenizer_routes[field_id]] * len(emitted_ids))
-        numeric_values.extend([value] * len(emitted_ids))
+        numeric_values.extend([0.0 if numeric_value is None else numeric_value] * len(emitted_ids))
         numeric_mask.extend([is_numeric] * len(emitted_ids))
         numeric_field_ids.extend([numeric_routes[field_id] if is_numeric else -1] * len(emitted_ids))
         position_values.extend([0.0 if position is None else position] * len(emitted_ids))
@@ -600,7 +669,12 @@ def _tokenize_fields(*, row, meta, tokenizers, tokenizer_routes, numeric_routes,
             img_ids = _image_token_ids(tokenizer, value, in_name=in_name)
             _emit(img_ids, spec=spec, field_id=field_id, head_output=spec.head_output)
 
+    size = (len(token_ids), additions._addition_width)
     return dict(
+        embedding_token_ids=np.asarray(component_tokens, dtype=np.int64).reshape(size),
+        embedding_tokenizer_ids=np.asarray(component_tables, dtype=np.int64).reshape(size),
+        embedding_numeric_values=np.asarray(component_values, dtype=np.float64).reshape(size),
+        embedding_numeric_ids=np.asarray(component_numeric, dtype=np.int64).reshape(size),
         token_ids=np.asarray(token_ids, dtype=np.int64),
         tokenizer_ids=np.asarray(tokenizer_ids, dtype=np.int64),
         numeric_values=np.asarray(numeric_values, dtype=np.float32),
@@ -614,7 +688,7 @@ def _tokenize_fields(*, row, meta, tokenizers, tokenizer_routes, numeric_routes,
     )
 
 
-TOKENIZER_FORMAT = "mouse-core-tokenizer-v6"
+TOKENIZER_FORMAT = "mouse-core-tokenizer-v7"
 TOKENIZER_FILENAME = "tokenizer.json"
 
 
@@ -676,6 +750,7 @@ def tokenizer_config(*, tokenizer: Tokenizer) -> dict[str, Any]:
         "format": TOKENIZER_FORMAT,
         "tokenizers": {name: tokenizer.tokenizer_sources[name] for name in tokenizer.tokenizer_names},
         "objective_fields": objective_fields,
+        "numeric_encoders": tokenizer.numeric_encoders,
     }
 
     result["step_field"] = tokenizer.step_field
@@ -780,6 +855,7 @@ def load_tokenizer(
         fields.append(field)
     result = Tokenizer(
         input_fields=fields,
+        numeric_encoders=config["numeric_encoders"],
         step_field=config["step_field"],
         episode_field=config["episode_field"],
         objective_fields=config.get("objective_fields") or (),

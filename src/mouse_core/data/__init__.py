@@ -1,7 +1,7 @@
 from mouse_core.data.vocabulary import VocabularyTokenizer
 from mouse_core.data.token_batch import decision_positions, align_decision_objectives
 from mouse_core.data.event_transform import (
-    EnvironmentProtocol, EventTransform, environment_decisions,
+    EnvironmentProtocol, EventTransform, environment_decisions, record_environment_output,
     latest_environment_decision, latest_environment_packet,
     validate_environment_events, validate_latest_environment_step,
 )
@@ -17,7 +17,7 @@ from mouse_core.data.augmenter import (
     SequenceAugmentFieldSpec,
 )
 from mouse_core.data.compose import compose
-from mouse_core.data.modality import TokenizerModalitySpec
+from mouse_core.data.modality import EmbeddingComponentSpec, TokenizerModalitySpec
 from mouse_core.data.tokenizer import Tokenizer, EventTokenStream, load_tokenizer, save_tokenizer
 from mouse_core.data.token_batch import make_token_batch, StepTokens, empty_token_batch, pack_token_batch, concatenate_token_batches, HeadOutputSegments, head_output_segments
 
@@ -44,9 +44,10 @@ __all__ = [
     "TokenCache",
     "SequenceAugmentFieldSpec",
     "TokenizerModalitySpec",
+    "EmbeddingComponentSpec",
     "Tokenizer",
     "EventTokenStream",
-    "EnvironmentProtocol",
+    "EnvironmentProtocol", "record_environment_output",
     "EventTransform",
     "environment_decisions",
     "latest_environment_decision",

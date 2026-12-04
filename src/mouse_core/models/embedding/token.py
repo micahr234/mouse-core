@@ -83,6 +83,7 @@ class Embedding(nn.Module):
         numeric_field_ids: torch.Tensor | None = None, numeric_field_names: Sequence[str] = (),
         position_values: torch.Tensor | None = None, position_mask: torch.Tensor | None = None,
         tokenizer_ids: torch.Tensor | None = None, tokenizer_names: Sequence[str] = ("default",),
+        embedding_token_ids=None, embedding_tokenizer_ids=None, embedding_numeric_values=None, embedding_numeric_ids=None,
     ) -> torch.Tensor:
         """Look up IDs and add each optional feature only at its masked positions."""
         if not isinstance(token_ids, torch.Tensor):
@@ -95,8 +96,27 @@ class Embedding(nn.Module):
                 raise ValueError("Single Embedding requires tokenizer_ids of zero matching token_ids")
         if token_ids.device != self.embed_tokens.weight.device:
             raise ValueError("input tensors and embedding weights must be on the same device")
+        output = self.embed_tokens(token_ids)
+        if (embedding_token_ids is None) != (embedding_tokenizer_ids is None):
+            raise ValueError("Embedding token IDs and tokenizer routes must be supplied together")
+        if embedding_token_ids is not None:
+            if (embedding_token_ids.ndim != 2
+                    or embedding_token_ids.shape != embedding_tokenizer_ids.shape
+                    or embedding_token_ids.shape[0] != token_ids.numel()
+                    or embedding_token_ids.dtype != torch.long or embedding_tokenizer_ids.dtype != torch.long
+                    or embedding_token_ids.device != token_ids.device
+                    or embedding_tokenizer_ids.device != token_ids.device
+                    or bool((embedding_token_ids < -1).any())
+                    or bool(((embedding_token_ids == -1) != (embedding_tokenizer_ids == -1)).any())):
+                raise ValueError("Invalid categorical embedding additions")
+            if bool(((embedding_tokenizer_ids != -1) & (embedding_tokenizer_ids != 0)).any()):
+                raise ValueError("Single Embedding additions must use its own tokenizer")
+            for column in range(embedding_token_ids.shape[1]):
+                chosen = embedding_tokenizer_ids[:, column] == 0
+                output[chosen] = output[chosen] + self.embed_tokens(embedding_token_ids[chosen, column])
         return self.features(
-            self.embed_tokens(token_ids), numeric_values=numeric_values, numeric_mask=numeric_mask,
+            output, numeric_values=numeric_values, numeric_mask=numeric_mask,
             numeric_field_ids=numeric_field_ids, numeric_field_names=numeric_field_names,
             position_values=position_values, position_mask=position_mask,
+            embedding_numeric_values=embedding_numeric_values, embedding_numeric_ids=embedding_numeric_ids,
         )

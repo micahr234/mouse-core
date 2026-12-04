@@ -93,11 +93,40 @@ class StepTokens:
     position_mask: np.ndarray | None = None
     field_start_mask: np.ndarray | None = None
     field_end_mask: np.ndarray | None = None
+    embedding_token_ids: np.ndarray | None = None
+    embedding_tokenizer_ids: np.ndarray | None = None
+    embedding_numeric_values: np.ndarray | None = None
+    embedding_numeric_ids: np.ndarray | None = None
+
 
     def __post_init__(self) -> None:
         token_ids = np.asarray(self.token_ids, dtype=np.int64)
         if token_ids.ndim != 1:
             raise ValueError("StepTokens requires a 1-D token_ids array")
+        width = 0
+        for name in ("embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids"):
+            value = getattr(self, name)
+            if value is not None:
+                array = np.asarray(value)
+                if array.ndim != 2 or array.shape[0] != len(token_ids):
+                    raise ValueError("Embedding additions must have shape [tokens, components]")
+                width = array.shape[1]
+                break
+        for name in ("embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids"):
+            value = getattr(self, name)
+            numeric = name == "embedding_numeric_values"
+            array = (np.full((len(token_ids), width), 0. if numeric else -1, dtype=np.float64 if numeric else np.int64)
+                     if value is None else np.asarray(value))
+            if array.shape != (len(token_ids), width) or (not numeric and array.dtype.kind not in "iu"):
+                raise ValueError("Embedding additions must have matching component shapes and integer routes")
+            setattr(self, name, array.astype(np.float64 if numeric else np.int64, copy=False))
+        if (np.any(self.embedding_token_ids < -1) or np.any(self.embedding_tokenizer_ids < -1)
+                or np.any(self.embedding_numeric_ids < -1)
+                or np.any((self.embedding_token_ids == -1) != (self.embedding_tokenizer_ids == -1))
+                or np.any(self.embedding_tokenizer_ids >= len(self.tokenizer_names))
+                or np.any(self.embedding_numeric_ids >= len(self.numeric_field_names))
+                or not np.isfinite(self.embedding_numeric_values).all()):
+            raise ValueError("Invalid embedding component routes or numeric values")
         for name in ("field_start_mask", "field_end_mask"):
             value = getattr(self, name)
             value = np.zeros(token_ids.shape, dtype=bool) if value is None else np.asarray(value)
@@ -128,6 +157,7 @@ def make_token_batch(
     numeric_field_ids=None, numeric_field_names=(),
     position_values=None, position_mask=None,
     step_readout_mask=None, field_start_mask=None, field_end_mask=None,
+    embedding_token_ids=None, embedding_tokenizer_ids=None, embedding_numeric_values=None, embedding_numeric_ids=None,
 ) -> TensorDict:
     """Build CPU tensor inputs without scanning or validating batch contents.
 
@@ -151,6 +181,11 @@ def make_token_batch(
     shape = ids.shape
     return TensorDict({
         "token_ids": ids,
+        "embedding_token_ids": torch.empty((ids.numel(), 0), dtype=torch.int64) if embedding_token_ids is None else torch.as_tensor(embedding_token_ids, dtype=torch.int64, device="cpu"),
+        "embedding_tokenizer_ids": torch.empty((ids.numel(), 0), dtype=torch.int64) if embedding_tokenizer_ids is None else torch.as_tensor(embedding_tokenizer_ids, dtype=torch.int64, device="cpu"),
+        "embedding_numeric_values": torch.empty((ids.numel(), 0), dtype=torch.float64) if embedding_numeric_values is None else torch.as_tensor(embedding_numeric_values, dtype=torch.float64, device="cpu"),
+        "embedding_numeric_ids": torch.empty((ids.numel(), 0), dtype=torch.int64) if embedding_numeric_ids is None else torch.as_tensor(embedding_numeric_ids, dtype=torch.int64, device="cpu"),
+
         "numeric_values": torch.as_tensor(numeric_values, dtype=torch.float32, device="cpu"),
         "numeric_mask": torch.as_tensor(numeric_mask, dtype=torch.bool, device="cpu"),
         "sequence_ids": torch.as_tensor(sequence_ids, dtype=torch.int64, device="cpu"),
@@ -402,6 +437,10 @@ def pack_token_batch(
         step_readout_mask[head_token_ids[last_rows]] = True
     fields = _stack_objective_fields(steps)
     inputs = make_token_batch(
+        embedding_token_ids=np.concatenate([st.embedding_token_ids for st in steps]),
+        embedding_tokenizer_ids=np.concatenate([st.embedding_tokenizer_ids for st in steps]),
+        embedding_numeric_values=np.concatenate([st.embedding_numeric_values for st in steps]),
+        embedding_numeric_ids=np.concatenate([st.embedding_numeric_ids for st in steps]),
         position_values=np.concatenate(position_values),
         position_mask=np.concatenate(position_mask),
         numeric_field_ids=np.concatenate(numeric_field_ids),

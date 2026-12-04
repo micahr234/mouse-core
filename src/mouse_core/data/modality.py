@@ -23,10 +23,41 @@ KIND_IMAGE = "image"
 
 
 @dataclass
-class TokenizerModalitySpec:
-    """An ordered token emission with optional provider and payload filters.
+class EmbeddingComponentSpec:
+    """One vector broadcast to every token emitted by its parent input field."""
+    type: str
+    source: Sequence[str | int] | None = None
+    tokenizer: str | None = None
+    format: str | None = None
+    encoder: str | None = None
+    optional: bool = False
 
-    Omitted provider matches every provider. ``input_field`` may be a name or
+    def __post_init__(self):
+        if self.type not in ("token", "numeric"):
+            raise ValueError("Embedding additions support token or numeric")
+        if type(self.optional) is not bool:
+            raise ValueError("Embedding optional must be boolean")
+        if self.source is not None:
+            if (not isinstance(self.source, (list, tuple)) or len(self.source) < 2
+                    or self.source[0] not in ("descriptors", "payload")
+                    or any(type(k) not in (str, int) for k in self.source[1:])):
+                raise ValueError("Embedding source must be a descriptors/payload path")
+            self.source = tuple(self.source)
+        if self.type == "token":
+            if not isinstance(self.tokenizer, str) or not self.tokenizer or self.encoder is not None:
+                raise ValueError("Token addition requires an explicit tokenizer, not an encoder")
+            if not isinstance(self.format, str) or not self.format:
+                raise ValueError("Token addition requires format")
+        elif (not isinstance(self.encoder, str) or not self.encoder or self.source is None
+              or self.tokenizer is not None or self.format is not None):
+            raise ValueError("Numeric addition requires source and explicit encoder")
+
+
+@dataclass
+class TokenizerModalitySpec:
+    """An ordered token emission with optional descriptor and payload filters.
+
+    Omitted descriptors match every event; supplied keys must all match. ``input_field`` may be a name or
     a list of names; the declaration runs when any selected value is present
     and non-None. Omit it to expose the entire payload and run on every event.
     Missing selected names are None. False, zero and empty strings are present.
@@ -45,20 +76,22 @@ class TokenizerModalitySpec:
     is one span, not multiple generation requests. The final selected readout in
     a step is its decision boundary; the model owns continuation behavior.
 
-    Numeric and position additions use independent payload fields and explicit
+    Numeric additions use payload fields; position additions use descriptor fields and explicit
     finite Fourier bounds (min < max), scaled to [-1,1] without clipping.
     Missing additions contribute nothing. Numeric projections are specific to
-    (provider filter, numeric_field); positions share a projection.
+    (descriptor filter, numeric_field); positions share a projection.
     Filters may overlap or repeat; declarations always emit in list order.
     """
 
     type: str
-    provider: str | None = None
+    embeddings: Sequence[dict | EmbeddingComponentSpec] = field(default_factory=tuple)
+    descriptors: Mapping[str, Any] | None = None
     tokenizer: str | None = None
     special: bool = False
     input_field: str | Sequence[str] | None = None
     input_index: int | None = None
     numeric_field: str | None = None
+    numeric_encoder: str | None = None
     numeric_index: int | None = None
     position_field: str | None = None
     position_fourier_min: float | None = None
@@ -79,8 +112,11 @@ class TokenizerModalitySpec:
     )
 
     def __post_init__(self) -> None:
+        self.embeddings = tuple(value if isinstance(value, EmbeddingComponentSpec) else EmbeddingComponentSpec(**value) for value in self.embeddings)
         if self.head_output not in ("none", "last", "all"):
             raise ValueError("head_output must be none, last, or all")
+        if self.numeric_encoder is not None and (self.numeric_field is None or not isinstance(self.numeric_encoder, str) or not self.numeric_encoder):
+            raise ValueError("numeric_encoder requires a numeric_field and explicit encoder name")
         if self.numeric_field is None:
             if self.fourier_min is not None or self.fourier_max is not None or self.numeric_index is not None:
                 raise ValueError("Numeric bounds and numeric_index require numeric_field")
@@ -100,7 +136,7 @@ class TokenizerModalitySpec:
                 raise ValueError("Numeric bounds require a finite positive range (min < max)")
             self.fourier_min, self.fourier_max = lo, hi
         if self.position_field is not None and (not isinstance(self.position_field, str) or not self.position_field):
-            raise ValueError("position_field must be a nonempty payload field name")
+            raise ValueError("position_field must be a nonempty descriptor field name")
         if self.position_field is None:
             if self.position_fourier_min is not None or self.position_fourier_max is not None:
                 raise ValueError("Position bounds require position_field")
@@ -116,8 +152,9 @@ class TokenizerModalitySpec:
             raise ValueError("tokenizer must be a nonempty backend name")
         if type(self.special) is not bool or (self.special and (self.type or "").lower() != "token"):
             raise ValueError("special=True is supported only for token fields")
-        if self.provider is not None and (not isinstance(self.provider, str) or not self.provider.strip()):
-            raise ValueError("provider must be a nonempty string or None")
+        if self.descriptors is not None:
+            from mouse_core.data.events import _descriptors
+            self.descriptors = _descriptors(self.descriptors)
         if self.input_field is not None:
             names = (self.input_field,) if isinstance(self.input_field, str) else self.input_field
             if not isinstance(names, (list, tuple)) or not names:

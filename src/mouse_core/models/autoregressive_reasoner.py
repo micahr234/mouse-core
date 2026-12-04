@@ -91,6 +91,10 @@ class AutoregressiveReasoner(nn.Module):
             numeric_values=tensors["numeric_values"], numeric_mask=tensors["numeric_mask"],
             numeric_field_ids=tensors["numeric_field_ids"], numeric_field_names=tokens['numeric_field_names'],
             position_values=tensors["position_values"], position_mask=tensors["position_mask"],
+            embedding_token_ids=tensors.get("embedding_token_ids"),
+            embedding_tokenizer_ids=tensors.get("embedding_tokenizer_ids"),
+            embedding_numeric_values=tensors.get("embedding_numeric_values"),
+            embedding_numeric_ids=tensors.get("embedding_numeric_ids"),
         )
         return embeds
 

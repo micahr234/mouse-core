@@ -1,4 +1,5 @@
 """Owned recording, validation-only readers, and atomic event transfers."""
+from mouse_core.data import record_environment_output
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -14,14 +15,14 @@ from mouse_core.data import (
 
 def episode():
     log = EventLog()
-    log.append(provider='coordinator', episode_index=0, step_index=0,
+    log.append(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0,
                payload={'episode_start': True})
-    log.append(provider='environment', episode_index=0, step_index=0,
+    record_environment_output(log,  episode_index=0, step_index=0,
                payload={'observation': [0.], 'info': {'map': ['SFG'], 'q_star': [1., 0.]},
                         'action_requested': True})
-    log.append(provider='agent', episode_index=0, step_index=1,
+    log.append(descriptors={'role': 'action'}, episode_index=0, step_index=1,
                payload={'action': 0, 'note': 'quoted " and newline\n'})
-    log.append(provider='environment', episode_index=0, step_index=1,
+    record_environment_output(log,  episode_index=0, step_index=1,
                payload={'observation': [1.], 'reward': 1., 'terminated': True})
     return log
 
@@ -30,7 +31,7 @@ def test_append_owns_nested_payload_and_cached_export():
     values = np.array([1., 2.])
     payload = {'vector': values, 'nested': {'pair': (True, None)}}
     log = EventLog()
-    assert log.append(provider='sensor', payload=payload) is None
+    assert log.append(descriptors={'role': 'sensor'}, payload=payload) is None
     values[0] = 9.
     payload['nested']['pair'] = ('changed',)
     log.events[0]['payload']['vector'][1] = 8.
@@ -41,14 +42,14 @@ def test_append_owns_nested_payload_and_cached_export():
 
 
 @pytest.mark.parametrize('invalid', [
-    {'provider': ''}, {'payload': {'bad': float('nan')}}, {'step_index': -1},
+    {'descriptors': ''}, {'payload': {'bad': float('nan')}}, {'step_index': -1},
 ])
 def test_failed_append_keeps_export_aligned(invalid):
     log = EventLog()
-    log.append(provider='sensor', payload={'value': 1})
+    log.append(descriptors={'role': 'sensor'}, payload={'value': 1})
     with pytest.raises(ValueError):
-        log.append(**{'provider': 'sensor', 'payload': {}, **invalid})
-    log.append(provider='sensor', payload={'value': 2})
+        log.append(**{'descriptors': {'role': 'sensor'}, 'payload': {}, **invalid})
+    log.append(descriptors={'role': 'sensor'}, payload={'value': 2})
     assert [json.loads(row['payload']) for row in log.to_dataset().to_list()] == [
         {'value': 1}, {'value': 2},
     ]
@@ -77,13 +78,13 @@ def test_complete_validation_rejects_empty_or_unfinished_episode(count):
 def test_validation_only_rejects_same_protocol_errors_as_decoding(mutation):
     events = episode().events
     if mutation == 'missing_agent':
-        events.pop(2)
+        events.pop(3)
     elif mutation == 'wrong_index':
-        events[2]['step_index'] = 99
+        events[3]['step_index'] = 99
     elif mutation == 'bad_flag':
         events[-1]['payload']['terminated'] = 'yes'
     else:
-        events[2]['payload']['observation'] = 9
+        events[3]['payload']['observation'] = 9
     with pytest.raises(ValueError):
         list(environment_decisions(events))
     with pytest.raises(ValueError):
@@ -100,9 +101,9 @@ def test_owned_log_transfer_remaps_only_episode_header_without_aliasing():
     expected = [{**event, 'episode_index': 7} for event in original]
     assert store[:] == expected
     assert log.to_dataset().to_list() == original
-    log.events[-1]['payload']['observation'][0] = 99
+    log.events[4]['payload']['observation'][0] = 99
     store[:][-1]['payload'] = '{}'
-    log.append(provider='sensor', payload={'new': True})
+    log.append(descriptors={'role': 'sensor'}, payload={'new': True})
     assert store[:] == expected
     assert type(store[0][0]['episode_index']) is int
 
@@ -122,10 +123,10 @@ def test_raw_batch_failure_rolls_back_all_new_events(failure):
     original = store[:]
 
     def records():
-        yield {'provider': 'sensor', 'payload': [1]}
+        yield {'descriptors': {'role': 'sensor'}, 'payload': [1]}
         if failure == 'iterator_exception':
             raise RuntimeError('source failed')
-        yield {'provider': '', 'payload': [2]}
+        yield {'descriptors': '', 'payload': [2]}
 
     with pytest.raises((ValueError, RuntimeError)):
         store.extend(records())
@@ -136,7 +137,7 @@ def test_raw_and_owned_batches_preserve_arbitrary_json_payloads():
     log = EventLog()
     payloads = ['{"value":2}', None, [1], {3: np.array([4.])}, False]
     for payload in payloads:
-        log.append(provider='sensor', payload=payload)
+        log.append(descriptors={'role': 'sensor'}, payload=payload)
     raw = Datastore()
     raw.extend(iter(log.events))
     owned = Datastore()
@@ -156,30 +157,23 @@ def test_provider_subclass_keeps_existing_decode_and_persistence_normalization()
             return 'persisted-provider'
 
     log = EventLog()
-    log.append(provider=Provider('coordinator'), episode_index=0,
+    log.append(descriptors={'role': Provider('lifecycle')}, episode_index=0,
                payload={'episode_start': True})
-    log.append(provider=Provider('environment'), episode_index=0,
-               payload={'terminated': True})
+    log.append(descriptors={'role': Provider('observation')}, episode_index=0, payload={})
+    log.append(descriptors={'role': Provider('lifecycle')}, episode_index=0, payload={'terminated': True})
     validate_environment_events(log, require_complete=True)
     validate_latest_environment_step(log)
-    assert json.loads(latest_environment_packet(log))[-1]['provider'] == 'environment'
+    assert json.loads(latest_environment_packet(log))[-1]['descriptors']['role'] == 'lifecycle'
     persisted = log.to_dataset().to_list()
     assert log.to_store()[:] == persisted
 
 
-def test_owned_transfer_rolls_back_when_provider_normalization_fails():
-    class Provider(str):
-        def __str__(self):
-            raise ValueError('provider conversion failed')
-
+def test_owned_transfer_uses_cached_descriptor_json():
     log = EventLog()
-    log.append(provider='sensor', payload=[1])
-    log.append(provider=Provider('sensor'), payload=[2])
-    store = episode().to_store()
-    original = store[:]
-    with pytest.raises(ValueError, match='provider conversion failed'):
-        store.extend_event_log(log)
-    assert store[:] == original
+    log.append(descriptors={'instrument': {'serial': 2}}, payload=[2])
+    store = Datastore()
+    store.extend_event_log(log)
+    assert EventLog.from_dataset(store.to_dataset()).events == log.events
 
 
 def test_concurrent_appends_return_their_own_snapshot_and_preserve_encodings():
@@ -189,11 +183,11 @@ def test_concurrent_appends_return_their_own_snapshot_and_preserve_encodings():
         for index in range(100):
             payload = {'worker': worker, 'values': [index, index + 1]}
             if index % 2:
-                result = log.event(provider='sensor', payload=payload)
+                result = log.event(descriptors={'role': 'sensor'}, payload=payload)
                 assert result['payload'] == payload
                 result['payload']['values'][0] = -1
             else:
-                log.append(provider='sensor', payload=payload)
+                log.append(descriptors={'role': 'sensor'}, payload=payload)
             payload['values'][0] = -2
 
     with ThreadPoolExecutor(max_workers=4) as pool:

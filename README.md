@@ -342,7 +342,7 @@ automatic reset rows follow the existing one-step DQN alignment.
 
 Follow these three notebooks:
 
-1. [Collect a dataset](examples/01_collect_dataset.ipynb) — record coordinator, agent, and environment events across repeated tasks.
+1. [Collect a dataset](examples/01_collect_dataset.ipynb) — record lifecycle, action, observation, reward, and request events across repeated tasks.
 2. [Train offline DQN](examples/02_train_offline_dqn.ipynb) — tokenize the history, build an encoder and Q head, and train from replay.
    See [offline DQN with time embeddings](examples/22_train_offline_dqn_time.ipynb) for optional per-field elapsed seconds, irregular event timing, and a local simulated replay.
 3. [Run inference](examples/15_inference.ipynb) — load that checkpoint and evaluate with cached history.
@@ -400,7 +400,7 @@ Latent reasoning starts from the normal text tokenizer's newline, just like DQN:
 
 ```python
 tokenizers = {"text": text_tokenizer}
-field = {"type": "token", "tokenizer": "text", "provider": "environment",
+field = {"type": "token", "tokenizer": "text", "descriptors": {"role": "request"},
          "input_field": "action_requested", "format": "\n",
          "head_output": "last"}
 ```
@@ -595,13 +595,23 @@ All events for a step share those indices, including actions and their resulting
 observations. Step indices restart at zero in each episode. They are sampling
 metadata and do not become model-input tokens automatically.
 
-Dataset collection, online training, and inference use the same event order:
-the coordinator starts an episode, the agent records each requested action before
-execution, and the environment records its result. Reset frames have no agent
-event. Zero rewards and false flags are omitted. Oracle `_q_star` values are
-recorded only when supplied and an action is requested; online and inference
-environments can leave oracle computation disabled. PPO and GRPO additionally
-record `_old_log_prob` on agent events.
+The environment protocol uses `descriptors["role"]` to identify each row: `lifecycle`, `action`,
+`observation`, `reward`, or `request`. The collector/coordinator owns the lifecycle: it records
+`episode_start=True` before the initial observation and `terminated=True` or
+`truncated=True` after the final result. An `action` row records the command
+actually executed. Observations and rewards have separate rows. The next-action
+marker belongs only to a `request` row with `payload={"action_requested": True}`,
+after the observation and reward. Each request is followed by one executed action
+in the next step; no separate prediction event is recorded.
+Reset frames have no executed action (a fixed-width table may use null).
+
+`record_environment_output(log, payload=result, protocol=protocol, **indices)`
+splits an observed result into observation, reward, optional next-action request,
+and lifecycle rows. The caller supplies the protocol's explicit flag names.
+The FrozenLake collectors omit zero rewards and false flags. Oracle `_q_star`
+values are recorded only when supplied and an action is requested. PPO and GRPO
+record `_old_log_prob` as behavior metadata. Stored data and tokenizers using the
+former provider schema must be regenerated; readers do not translate old roles.
 
 The FrozenLake examples prefix payload fields intended only as labels or control
 metadata with `_`: `_q_star`, `_old_log_prob`, `_episode_start`, `_terminated`,
@@ -623,7 +633,7 @@ Generic event views preserve this sparse field without reconstructing a counter.
 Recollect datasets with the current payload field names and reset indices
 before training with these example tokenizers.
 
-Use `EventLog.append(provider=..., payload=..., **indices)` when recording does
+Use `EventLog.append(descriptors=..., payload=..., **indices)` when recording does
 not need a return value. It owns a snapshot and caches the payload's JSON once.
 `EventLog.event(...)` additionally returns an independent, editable snapshot.
 `validate_latest_environment_step(log)` checks the latest completed step without
@@ -694,7 +704,7 @@ def sample_ranges(dataset):
 def sample_eligible(events):
     """Train only on episodes with a recorded final environment result."""
     last = events[-1]
-    return last["provider"] == "environment" and (
+    return last["descriptors"]["role"] == "lifecycle" and (
         last["payload"].get('_terminated') is True
         or last["payload"].get('_truncated') is True
     )
@@ -850,8 +860,8 @@ an event without the marker continues the current step. The first event needs a
 marker. Readout positions are ordinary input fields marked `head_output=True`.
 The existing `\n` token marks an action request only when its sparse field is present.
 Passive and terminal steps retain their tokens and labels without producing a readout.
-`provider` and `input_field` are optional filters. Omit `provider` (or use `None`)
-to match every provider. Set `input_field` to a name or list of names; a declaration
+`descriptors` and `input_field` are optional filters. Omit `descriptors` (or use `None`)
+to match every event; a descriptor filter matches every supplied key/value. Set `input_field` to a name or list of names; a declaration
 runs when any selected field is present and non-`None`. Missing selected fields are
 available as `None`; false, zero, and empty values still count as present. Omit
 `input_field` to expose every payload field and run on every matching event.
@@ -872,10 +882,10 @@ tokenizer = Tokenizer(
     step_field="step_index",
     episode_field="episode_index",
     input_fields=[
-        {"type": "text", "provider": "agent", "input_field": "action",
+        {"type": "text", "descriptors": {"role": "action"}, "input_field": "action",
          "format": "{action_name(action)}", "format_functions": {"action_name": action_name}},
-        {"type": "text", "provider": "environment", "input_field": "observation", "format": ",{observation}"},
-        {"type": "token", "provider": "environment", "input_field": "action_requested",
+        {"type": "text", "descriptors": {"role": "observation"}, "input_field": "observation", "format": ",{observation}"},
+        {"type": "token", "descriptors": {"role": "request"}, "input_field": "action_requested",
          "format": "\n", "head_output": True},
     ],
 )
@@ -907,7 +917,7 @@ assembles a finalized sample, including its last step. For input arriving in par
 chunks, keep one `tokenizer.stream()` per sequence: `push(event)` returns the previous
 step when the marker changes, and `flush()` explicitly completes the last step.
 Training labels remain explicit `objective_fields`; qualified fields such as
-`agent.action` select one provider, and repeated labels use the last value within
+`action.action` select one event role, and repeated labels use the last value within
 the step. The examples reuse the existing `\n` token as the action-request readout.
 It must encode to exactly one ID. This leaves the tokenizer vocabulary and model
 embedding size unchanged, so the marker needs no new embedding row to train.
@@ -935,12 +945,12 @@ Episode separators and fixed compute text need no callbacks:
 
 ```python
 separator_field = {
-    "type": "text", "provider": "environment",
+    "type": "text", "descriptors": {"role": "observation"},
     "input_field": ["inner_terminated", "inner_truncated"],
     "format": "\n\n",
 }
 compute_field = {
-    "type": "text", "provider": "environment",
+    "type": "text", "descriptors": {"role": "request"},
     "input_field": "action_requested", "format": " ." * COMPUTE_TOKENS,
 }
 ```
@@ -968,7 +978,7 @@ def compute_text(ctx):
 
 # Insert immediately before the field marked head_output=True.
 compute_field = {
-    "type": "text", "provider": "environment",
+    "type": "text", "descriptors": {"role": "request"},
     "format": compute_text,
 }
 ```
@@ -1040,7 +1050,7 @@ compute counts fixed during cached episodes. Notebook 02 uses a constant count t
 spaced periods produce exact token counts with its selected tokenizer. Its callback
 can be changed to a schedule like the one above without rebuilding the tokenizer.
 
-Episode prompts are ordinary fields on the coordinator's `_episode_start` event.
+Episode prompts are ordinary fields on the `lifecycle` role's `_episode_start` event.
 Emit that event before the first observation of every outer episode. The prompt then
 belongs to that episode's attention sequence and is visible to all its inner episodes.
 The local range and eligibility functions select complete outer episodes; data producers and
@@ -1059,12 +1069,12 @@ sources = {"text": TEXT_CHECKPOINT, "actions": ACTION_CHECKPOINT}
 tokenizer = Tokenizer(
     tokenizers=sources,
     input_fields=[
-        {"type": "text", "provider": "coordinator", "tokenizer": "text",
+        {"type": "text", "descriptors": {"role": "lifecycle"}, "tokenizer": "text",
          "input_field": "_episode_start", "format": episode_prompt},
-        {"type": "text", "provider": "agent", "tokenizer": "actions", "input_field": "action",
+        {"type": "text", "descriptors": {"role": "action"}, "tokenizer": "actions", "input_field": "action",
          "format": "{action_name(action)}", "format_functions": {"action_name": action_name}},
-        {"type": "text", "provider": "environment", "tokenizer": "text", "input_field": "observation", "format": ",{observation}"},
-        {"type": "token", "provider": "environment", "tokenizer": "text", "input_field": "action_requested",
+        {"type": "text", "descriptors": {"role": "observation"}, "tokenizer": "text", "input_field": "observation", "format": ",{observation}"},
+        {"type": "token", "descriptors": {"role": "request"}, "tokenizer": "text", "input_field": "action_requested",
          "format": "\n", "head_output": True},
     ],
 )
@@ -1190,7 +1200,7 @@ PYTHONPATH=src .venv/bin/python bench/bench_continuous_decode.py \
 Augmentation uses `type="discrete_permute"` to permute categorical IDs and any
 associated `input_vector_field` values together. It requires `vocab_size`; there
 is no separate `permute` option. Plain `type="discrete"` supports masking/copying
-without permutation. An optional `provider` filter selects events (None matches all).
+without permutation. An optional `descriptors` filter selects events (None matches all).
 Missing or `None` fields are skipped automatically. Use
 `compose(stages=(augmenter.events, tokenizer.encode))` for training; the loader
 forwards reseeding to the augmenter. Events in an episode share permutation draws,
@@ -1234,7 +1244,7 @@ it produces, without emitting extra tokens:
 ```python
 {
     "type": "text",
-    "provider": "charger",
+    "descriptors": {"role": "charger"},
     "input_field": "description",
     "format": "Charger: {description}",
     "numeric_field": "battery_energy_kwh",
@@ -1259,7 +1269,7 @@ while its named `Embedding` tables contain only token lookups. Forward the
 `position_mask` tensors, plus `tokens.numeric_field_names`. Packing, streaming,
 and group prefixes preserve this metadata. Position values are normalized float64.
 
-There is one learned numeric projection per `(provider, numeric_field)` and one
+There is one learned numeric projection per `(descriptor filter, numeric_field)` and one
 shared position projection across all tokens and tables. Repeated values and
 vector elements reuse their field's matrix. Both are added once before the
 transformer. Numeric frequencies are pi * 2^k; position frequencies are 2^k
@@ -1269,7 +1279,7 @@ prevent interference. Freezing pretrained token tables or using LoRA need not
 freeze these new matrices; include them in the optimizer to train them.
 
 See [the elapsed-time DQN example](examples/22_train_offline_dqn_time.ipynb) for
-optional position embeddings, offline training, and Hugging Face checkpoint upload.
+shared time additions in `input_fields[].embeddings`, offline training, and Hugging Face checkpoint upload.
 
 ### Prediction alignment
 
@@ -1524,3 +1534,57 @@ carry dependency. This method returns a training `ReasoningBatch`: its `states`
 are zero diagnostic placeholders, while `latent_values` contains the required
 feedback. Use ordinary `generate` for policy-selected stopping or inference outputs.
 Training and target networks recompute all outputs from the prepared inputs.
+
+## Descriptor-based events and shared embedding additions
+
+An event has `descriptors` and `payload`, plus optional `episode_index` and
+`step_index` sampling indices. Both dictionaries preserve insertion order.
+Persistence stores descriptors and payload as separate finite JSON columns.
+Descriptors are dataset-defined: `{}` is valid, and there is no universal list of
+required or allowed keys. Environment protocol readers use a `role` descriptor;
+V2B additionally supplies exact time and physical ownership. Other datasets need
+not carry V2B metadata.
+
+Each `input_fields` declaration emits its own sequence using `type`, `tokenizer`,
+`input_field`, and `format`. Its optional `embeddings` list adds vectors to **every
+token emitted by that declaration**, without creating sequence positions:
+
+```python
+{
+    "type": "text", "tokenizer": "text", "input_field": "description",
+    "format": "{description}",
+    "embeddings": [
+        {"type": "token", "tokenizer": "charger",
+         "source": ["descriptors", "owner"], "format": "charger_{value}"},
+        {"type": "token", "tokenizer": "role",
+         "source": ["descriptors", "role"], "format": "{value}"},
+        {"type": "numeric", "encoder": "event_time",
+         "source": ["descriptors", "time"]},
+    ],
+}
+```
+
+The selected tokenizer must be explicitly configured in `tokenizers`. The same
+backend and token ID use the same learned embedding whether used by an input or
+an addition. Categorical additions must produce exactly one known token; text and
+image inputs may emit many. Missing sources fail unless the addition explicitly
+sets `optional=True`. A source path may name any descriptor or payload key.
+Constant categorical additions omit `source` and use a literal `format`.
+
+Numeric additions select an explicit entry such as
+`numeric_encoders={"event_time": {"min": 0.0, "max": 172800.0}}`.
+These physical bounds scale the Fourier input. Numeric additions reject values
+outside `[min, max)` instead of clipping or wrapping, and preserve float64 phases
+until projection. The selected encoder has one learned Fourier projection shared
+by all its uses. A main `numeric_field` can also select `numeric_encoder` explicitly;
+its field bounds must agree with that encoder. Numeric encoders for different
+physical ranges remain separate. RoPE still supplies sequence position.
+
+`MultiEmbedding` consumes `embedding_token_ids`, `embedding_tokenizer_ids`,
+`embedding_numeric_values`, and `embedding_numeric_ids` alongside the usual token
+arrays. Packing, streaming, caches, checkpoint specifications and inference retain
+these arrays. The event order and declared input-field order determine sequence
+order; additions do not reorder or merge measurements. Existing datasets and saved
+tokenizers using the previous event format must be regenerated.
+
+See [the existing time-embedding notebook](examples/22_train_offline_dqn_time.ipynb) for shared numeric additions, a multi-token probe, training, and checkpoint saving.

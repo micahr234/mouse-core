@@ -1,4 +1,5 @@
 """Header indexes, lazy checks, and deterministic process sampling."""
+from mouse_core.data import record_environment_output
 from functools import partial
 from multiprocessing.shared_memory import SharedMemory
 import gc
@@ -19,14 +20,14 @@ from tests._token_batch_helpers import IntIdTokenizer
 def store_of(count=6):
     store = Datastore()
     for episode in range(count):
-        store.append(data=dict(provider="sensor", episode_index=episode, step_index=0,
+        store.append(data=dict(descriptors={'role': "sensor"}, episode_index=episode, step_index=0,
                                payload={"value": episode + 1}))
     return store
 
 
 def tokenizer():
     return Tokenizer(tokenizers={"text": IntIdTokenizer()}, input_fields=[
-        dict(type="text", provider="sensor", input_field="value", format="{value}", head_output="all")],
+        dict(type="text", descriptors={'role': "sensor"}, input_field="value", format="{value}", head_output="all")],
         objective_fields=[dict(input_field="value")])
 
 
@@ -81,7 +82,7 @@ def test_lazy_checks_are_reused_across_refresh_rebuild_and_append():
         with loader(store, sample_eligible=check) as rebuilt:
             assert rebuilt._runs[0] is ranges and rebuilt._checks[0] is checks
             rebuilt.next_batch()
-        store.append(data=dict(provider="sensor", episode_index=1, step_index=0, payload={"value": 2}))
+        store.append(data=dict(descriptors={'role': "sensor"}, episode_index=1, step_index=0, payload={"value": 2}))
         first.refresh()
         assert checks_of(first).status.tolist() == [1, 0]
         for _ in range(3):
@@ -96,7 +97,7 @@ def test_clear_and_replace_same_length_invalidates_checks_and_ranges():
     with loader(store) as data:
         data.next_batch()
         store.clear()
-        store.append(data=dict(provider="sensor", episode_index=0, step_index=0, payload=[]))
+        store.append(data=dict(descriptors={'role': "sensor"}, episode_index=0, step_index=0, payload=[]))
         data.refresh()
         with pytest.raises(ValueError, match="JSON object"):
             data.next_batch()
@@ -105,7 +106,7 @@ def test_clear_and_replace_same_length_invalidates_checks_and_ranges():
 @pytest.mark.parametrize("workers", [0, 4])
 def test_validation_errors_are_not_rejections_even_when_ineligible(workers):
     store = Datastore()
-    store.append(data=dict(provider="sensor", episode_index=0, step_index=0, payload=[]))
+    store.append(data=dict(descriptors={'role': "sensor"}, episode_index=0, step_index=0, payload=[]))
     with loader(store, num_workers=workers, sample_eligible=lambda events: False) as data:
         with pytest.raises((ValueError, RuntimeError), match="JSON object"):
             data.next_batch()
@@ -149,25 +150,26 @@ def test_workers_and_warm_cache_preserve_sampling_stream():
 
 def test_incomplete_tail_is_reconsidered_after_append_and_malformed_tail_raises():
     log = EventLog()
-    log.event(provider="coordinator", episode_index=0, step_index=0, payload={"episode_start": True})
-    log.event(provider="environment", episode_index=0, step_index=0, payload={"observation": 1})
+    log.event(descriptors={'role': "lifecycle"}, episode_index=0, step_index=0, payload={"episode_start": True})
+    record_environment_output(log,  episode_index=0, step_index=0, payload={"observation": 1})
     store = log.to_store()
     tok = Tokenizer(tokenizers={"text": IntIdTokenizer()}, input_fields=[
-        dict(type="text", provider="environment", input_field="observation", format="{observation}", head_output="all")])
+        dict(type="text", descriptors={'role': "observation"}, input_field="observation", format="{observation}", head_output="all")])
     data = DataLoader(stores=store, transform=tok.encode, sample_ranges=episode_sample_ranges,
                       sample_eligible=environment_episode_is_complete,
                       num_workers=0, token_budget=4, seed=5)
     try:
         with pytest.raises(ValueError, match="no eligible samples"):
             data.next_batch()
-        store.append(data=dict(provider="environment", episode_index=0, step_index=1,
-                               payload={"observation": 2, "terminated": True}))
+        store.append(data=dict(descriptors={'role': "observation"}, episode_index=0, step_index=1,
+                               payload={"observation": 2}))
+        store.append(data=dict(descriptors={'role': "lifecycle"}, episode_index=0, step_index=1, payload={"terminated": True}))
         data.refresh()
         assert checks_of(data).status.tolist() == [0]
         assert data.next_batch()[0]["token_ids"].tolist() == [1, 2, 1, 2]
         store.clear()
-        store.extend([dict(provider="coordinator", episode_index=0, step_index=0, payload={"episode_start": True}),
-                      dict(provider="environment", episode_index=0, step_index=0, payload=[])])
+        store.extend([dict(descriptors={'role': "lifecycle"}, episode_index=0, step_index=0, payload={"episode_start": True}),
+                      dict(descriptors={'role': "observation"}, episode_index=0, step_index=0, payload=[])])
         data.refresh()
         with pytest.raises(ValueError, match="JSON object"):
             data.next_batch()
@@ -268,9 +270,9 @@ def test_failed_ingestion_preserves_cached_index():
     with loader(store) as data:
         data.next_batch()
         ranges, checks = data._runs[0], data._checks[0]
-        with pytest.raises(ValueError, match="provider"):
-            store.extend([dict(provider="sensor", episode_index=1, step_index=0, payload={"value": 2}),
-                          dict(provider="", payload={})])
+        with pytest.raises(ValueError, match='descriptors'):
+            store.extend([dict(descriptors={'role': "sensor"}, episode_index=1, step_index=0, payload={"value": 2}),
+                          dict(descriptors={'': "sensor"}, payload={})])
         data.refresh()
         assert data._runs[0] is ranges and data._checks[0] is checks
 
@@ -278,7 +280,7 @@ def test_failed_ingestion_preserves_cached_index():
 @pytest.mark.parametrize("workers", [0, 4])
 def test_structural_validation_is_automatic_without_eligibility_callback(workers):
     store = Datastore()
-    store.append(data=dict(provider="sensor", episode_index=0, step_index=0, payload="text"))
+    store.append(data=dict(descriptors={'role': "sensor"}, episode_index=0, step_index=0, payload="text"))
     with loader(store, num_workers=workers) as data:
         with pytest.raises((ValueError, RuntimeError), match="JSON object"):
             data.next_batch()
@@ -288,7 +290,7 @@ def test_structural_validation_is_automatic_without_eligibility_callback(workers
 def test_loader_decoder_rejects_invalid_or_nonobject_json(payload):
     from datasets import Dataset
     from mouse_core.data.dataloader import _decoded_events
-    dataset = Dataset.from_dict(dict(provider=["sensor"], payload=[payload]))
+    dataset = Dataset.from_dict(dict(descriptors={'role': ["sensor"]}, payload=[payload]))
     with pytest.raises(ValueError, match="JSON object"):
         _decoded_events(dataset, 0, 1, None)
 

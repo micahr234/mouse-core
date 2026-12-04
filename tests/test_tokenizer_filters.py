@@ -13,14 +13,14 @@ def tokenizer(*fields):
 
 
 def text(tok, payload, provider='sensor'):
-    return ''.join(map(chr, tok(dict(provider=provider, payload=payload))['token_ids']))
+    return ''.join(map(chr, tok(dict(descriptors={'role': provider}, payload=payload))['token_ids']))
 
 
 def test_wildcard_provider_preserves_declaration_order_without_duplicate_emissions():
-    tok = tokenizer(dict(type='text', format='a'), dict(type='text', provider='sensor', format='b'),
-                    dict(type='text', format='c'), dict(type='text', provider='agent', format='d'))
+    tok = tokenizer(dict(type='text', format='a'), dict(type='text', descriptors={'role': 'sensor'}, format='b'),
+                    dict(type='text', format='c'), dict(type='text', descriptors={'role': 'action'}, format='d'))
     assert text(tok, {}) == 'abc'
-    assert text(tok, {}, 'agent') == 'acd'
+    assert text(tok, {}, 'action') == 'acd'
     assert text(tok, {}, 'new-provider') == 'ac'
 
 
@@ -57,7 +57,7 @@ def test_named_multifield_expression_and_indexing_preserve_payload():
 def test_constant_compute_and_readout_share_filter_and_stream_matches_encode():
     tok = tokenizer(dict(type='text', input_field='action_requested', format=' . .'),
                     dict(type='token', input_field='action_requested', format='\n', head_output="all"))
-    events = [dict(provider='environment', step_index=i, payload=payload)
+    events = [dict(descriptors={'role': 'observation'}, step_index=i, payload=payload)
               for i, payload in enumerate([{'action_requested': True}, {}, {'action_requested': True}])]
     steps = tok.encode(events)
     assert [s.token_ids.tolist() for s in steps] == [[32, 46, 32, 46, 10], [], [32, 46, 32, 46, 10]]
@@ -92,10 +92,10 @@ def test_invalid_filters_fail_at_construction(input_field):
         TokenizerModalitySpec(type='text', input_field=input_field, format='x')
 
 
-@pytest.mark.parametrize('provider', ['', ' ', 1])
-def test_invalid_provider_filter(provider):
-    with pytest.raises(ValueError, match='provider'):
-        TokenizerModalitySpec(type='text', provider=provider, format='x')
+@pytest.mark.parametrize('descriptors', ['', 3, [], {'': 'value'}])
+def test_invalid_descriptor_filter(descriptors):
+    with pytest.raises(ValueError, match='descriptors'):
+        TokenizerModalitySpec(type='text', descriptors=descriptors, format='x')
 
 
 @pytest.mark.parametrize('format,expected', [
@@ -168,7 +168,7 @@ def test_image_filters_accept_multiple_and_all_inputs():
     backend = lambda value: value
     for selection in (['left', 'right'], None):
         tok = Tokenizer(tokenizers={'image': backend}, input_fields=[dict(type='image', input_field=selection)])
-        assert tok(dict(provider='camera', payload={'left': [1, 2], 'right': [3]}))['token_ids'].tolist() == [1, 2, 3]
+        assert tok(dict(descriptors={'role': 'camera'}, payload={'left': [1, 2], 'right': [3]}))['token_ids'].tolist() == [1, 2, 3]
 
 
 def test_special_tokens_still_require_literal_formats():
@@ -205,7 +205,7 @@ def test_format_functions_survive_loader_worker_serialization(workers):
     from mouse_core.data import DataLoader, Datastore
 
     store = Datastore()
-    store.extend([dict(provider='sensor', episode_index=i, step_index=0,
+    store.extend([dict(descriptors={'role': 'sensor'}, episode_index=i, step_index=0,
                        payload={'action': i, 'reward': 2.5}) for i in range(4)])
     tok = tokenizer(dict(type='text', input_field=['action', 'reward'],
                          format="{''.join(transition(action, reward, prefix='') for _ in range(1))}",

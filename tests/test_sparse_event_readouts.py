@@ -1,4 +1,5 @@
 """Action prompts are ordinary optional token fields; all step labels survive."""
+from mouse_core.data import record_environment_output
 
 from tests._prediction_layout import fixture_head_steps
 import numpy as np
@@ -21,11 +22,11 @@ def backend():
 
 def tokenizer():
     return Tokenizer(tokenizers={"default": backend()}, input_fields=[
-        dict(type='token', provider='coordinator', input_field='_episode_start', format='prefix'),
-        dict(type='token', provider='agent', input_field='action', format='action'),
-        dict(type='token', provider='environment', input_field='observation', format='obs'),
-        dict(type='token', provider='environment', input_field='reward', format='reward'),
-        dict(type='token', provider='environment', input_field='action_requested',
+        dict(type='token', descriptors={'role': 'lifecycle'}, input_field='_episode_start', format='prefix'),
+        dict(type='token', descriptors={'role': 'action'}, input_field='action', format='action'),
+        dict(type='token', descriptors={'role': 'observation'}, input_field='observation', format='obs'),
+        dict(type='token', descriptors={'role': 'reward'}, input_field='reward', format='reward'),
+        dict(type='token', descriptors={'role': 'request'}, input_field='action_requested',
              format='<|action_requested|>', special=True, head_output="all"),
     ], objective_fields=[dict(input_field=name, missing_value=value) for name, value in
                         [('action', None), ('reward', 0.), ('terminated', False), ('truncated', False),
@@ -34,7 +35,7 @@ def tokenizer():
 
 def episode():
     log = EventLog()
-    log.event(provider='coordinator', episode_index=0, step_index=0, payload={'_episode_start': True})
+    log.event(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0, payload={'_episode_start': True})
     for step, payload in enumerate([
         {'observation': 0, 'action_requested': True},
         {'observation': 1, 'reward': 2.},
@@ -43,8 +44,8 @@ def episode():
         {'reward': 7., 'terminated': True},
     ]):
         if step in (1, 4):
-            log.event(provider='agent', episode_index=0, step_index=step, payload={'action': 0})
-        log.event(provider='environment', episode_index=0, step_index=step, payload=payload)
+            log.event(descriptors={'role': 'action'}, episode_index=0, step_index=step, payload={'action': 0})
+        record_environment_output(log,  episode_index=0, step_index=step, payload=payload)
     return log
 
 
@@ -132,15 +133,15 @@ def test_embedding_growth_preserves_old_rows_and_trains_special_row():
 
 def test_explicit_provider_fields_keep_order_and_episode_prompt_once():
     tok = Tokenizer(tokenizers={"default": backend()}, input_fields=[
-        dict(type='token', provider='coordinator', input_field='_episode_start', format='prefix'),
-        dict(type='token', provider='sensor', input_field='value', format='obs'),
-        dict(type='token', provider='agent', input_field='value', format='action', head_output="all"),
+        dict(type='token', descriptors={'role': 'lifecycle'}, input_field='_episode_start', format='prefix'),
+        dict(type='token', descriptors={'role': 'sensor'}, input_field='value', format='obs'),
+        dict(type='token', descriptors={'role': 'action'}, input_field='value', format='action', head_output="all"),
     ])
     log = EventLog()
-    log.event(provider='coordinator', episode_index=0, step_index=0, payload={'_episode_start': True})
-    log.event(provider='agent', episode_index=0, step_index=0, payload={'value': 1})
-    log.event(provider='sensor', episode_index=0, step_index=0, payload={'value': 2})
-    log.event(provider='sensor', episode_index=0, step_index=1, payload={'value': 3})
+    log.event(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0, payload={'_episode_start': True})
+    log.event(descriptors={'role': 'action'}, episode_index=0, step_index=0, payload={'value': 1})
+    log.event(descriptors={'role': 'sensor'}, episode_index=0, step_index=0, payload={'value': 2})
+    log.event(descriptors={'role': 'sensor'}, episode_index=0, step_index=1, payload={'value': 3})
     packed, packed_objective_data = tok.pack_rows(rows=[log])
     assert packed['token_ids'].tolist() == [4, 2, 1, 1]
     assert packed_objective_data["step_ids"].tolist() == [0]
@@ -152,14 +153,14 @@ def test_explicit_provider_fields_keep_order_and_episode_prompt_once():
 def test_event_augmentation_provider_filters_and_shared_permutations():
     from mouse_core.data import Augmenter, compose
     log = EventLog()
-    log.event(provider='coordinator', episode_index=7, step_index=0, payload={'value': 2.})
-    log.event(provider='environment', episode_index=7, step_index=0, payload={'q_star': [0., 1., 2., 3.], 'value': 2.})
-    log.event(provider='agent', episode_index=7, step_index=1, payload={'action': 2, 'value': 2.})
+    log.event(descriptors={'role': 'lifecycle'}, episode_index=7, step_index=0, payload={'value': 2.})
+    record_environment_output(log,  episode_index=7, step_index=0, payload={'q_star': [0., 1., 2., 3.], 'value': 2.})
+    log.event(descriptors={'role': 'action'}, episode_index=7, step_index=1, payload={'action': 2, 'value': 2.})
     original = log.events
     augmenter = Augmenter(seed_field='episode_index', seed=12, fields=[
-        dict(type="discrete_permute", provider=None, input_field='action', input_vector_field='q_star',
+        dict(type="discrete_permute", descriptors=None, input_field='action', input_vector_field='q_star',
               vocab_size=4),
-        dict(type='linear', provider='environment', input_field='value',
+        dict(type='linear', descriptors={'role': 'observation'}, input_field='value',
              scale_in_low=0., scale_in_high=1., scale_out_low=0., scale_out_high=2.),
     ])
     pipeline = compose(stages=(augmenter.events, list))
@@ -184,7 +185,7 @@ def test_passive_only_step_window_has_no_prediction_loss():
     # A whole-step window can contain only automatic transitions.
     log = EventLog()
     for step in range(2):
-        log.event(provider='environment', episode_index=0, step_index=step, payload={'reward': 1.})
+        record_environment_output(log,  episode_index=0, step_index=step, payload={'reward': 1.})
     steps = tokenizer().encode(log)
     inputs, labels = pack_token_batch(steps=steps)
     groups = labels["sequence_ids"]
@@ -206,17 +207,17 @@ def test_field_order_and_independent_events_with_mergeable_text():
         vocab={'[UNK]': 0, 'a': 1, 'b': 2, 'ab': 3},
         merges=[('a', 'b')], unk_token='[UNK]')), unk_token='[UNK]')
     tok = Tokenizer(tokenizers={"default": hf}, input_fields=[
-        dict(type='text', provider='environment', input_field='first', format='{first}'),
-        dict(type='text', provider='environment', input_field='second', format='{second}'),
+        dict(type='text', descriptors={'role': 'observation'}, input_field='first', format='{first}'),
+        dict(type='text', descriptors={'role': 'observation'}, input_field='second', format='{second}'),
     ])
     assert hf('ab', add_special_tokens=False)['input_ids'] == [3]
     log = EventLog()
     # Payload order differs from configuration order; adjacent text could merge.
-    log.event(provider='environment', episode_index=0, step_index=0,
+    record_environment_output(log,  episode_index=0, step_index=0,
               payload={'second': 'b', 'first': 'a'})
-    log.event(provider='environment', episode_index=0, step_index=0, payload={'first': 'a'})
-    log.event(provider='environment', episode_index=0, step_index=0, payload={'second': 'b'})
-    log.event(provider='environment', episode_index=0, step_index=1, payload={'second': 'b'})
+    record_environment_output(log,  episode_index=0, step_index=0, payload={'first': 'a'})
+    record_environment_output(log,  episode_index=0, step_index=0, payload={'second': 'b'})
+    record_environment_output(log,  episode_index=0, step_index=1, payload={'second': 'b'})
     independent = [tok(event)['token_ids'].tolist() for event in log]
     assert independent == [[1, 2], [1], [2], [2]]
     for source in (log, log.to_dataset()):
@@ -235,23 +236,23 @@ def test_missing_inputs_skip_all_modalities(payload):
         raise AssertionError('Missing images must not be tokenized')
 
     tok = Tokenizer(tokenizers={'default': backend(), 'image': unexpected_image}, input_fields=[
-        dict(provider="environment", type='text', input_field='text', format='{text}'),
-        dict(provider="environment", type='token', input_field='marker', format='action', head_output="all"),
-        dict(provider="environment", type="token", input_field='number', numeric_field='number', format='reward', fourier_min=0., fourier_max=1.),
-        dict(provider="environment", type='image', tokenizer='image', input_field='image'),
+        dict(descriptors={'role': "observation"}, type='text', input_field='text', format='{text}'),
+        dict(descriptors={'role': "observation"}, type='token', input_field='marker', format='action', head_output="all"),
+        dict(descriptors={'role': "observation"}, type="token", input_field='number', numeric_field='number', format='reward', fourier_min=0., fourier_max=1.),
+        dict(descriptors={'role': "observation"}, type='image', tokenizer='image', input_field='image'),
     ])
-    assert tok({'provider': 'environment', 'payload': payload})['token_ids'].size == 0
+    assert tok({'descriptors': {'role': 'observation'}, 'payload': payload})['token_ids'].size == 0
     with pytest.raises(TypeError, match='real number'):
-        tok({'provider': 'environment', 'payload': {'number': 'invalid'}})
+        tok({'descriptors': {'role': 'observation'}, 'payload': {'number': 'invalid'}})
 
 
 def test_existing_action_marker_does_not_extend_vocabulary():
     hf = backend()
     size = len(hf)
     tok = Tokenizer(tokenizers={"default": hf}, input_fields=[
-        dict(provider="environment", type='token', input_field='action_requested', format='action', head_output="all"),
+        dict(descriptors={'role': 'request'}, type='token', input_field='action_requested', format='action', head_output="all"),
     ])
     assert len(hf) == size and tok.special_token_ids == {}
-    event = {'provider': 'environment', 'payload': {'action_requested': True}}
+    event = {'descriptors': {'role': 'request'}, 'payload': {'action_requested': True}}
     assert tok(event)['token_ids'].tolist() == [2]
     assert tok(event)['head_mask'].tolist() == [True]

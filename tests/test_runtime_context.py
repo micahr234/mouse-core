@@ -31,10 +31,10 @@ def make_tokenizer(format=compute_text):
     return Tokenizer(
         tokenizers={"text": Characters()},
         input_fields=[
-            dict(type="text", provider="sensor", format=format),
+            dict(type="text", descriptors={'role': "sensor"}, format=format),
             dict(
                 type="token",
-                provider="sensor",
+                descriptors={'role': "sensor"},
                 input_field="request",
                 format="V",
                 head_output="all",
@@ -47,7 +47,7 @@ def make_tokenizer(format=compute_text):
 def events():
     return [
         dict(
-            provider="sensor",
+            descriptors={'role': "sensor"},
             episode_index=episode,
             step_index=step,
             payload={"request": True, "stored": 99, "count": 40, "context": "payload"},
@@ -303,12 +303,12 @@ def test_context_without_schedule_is_none_and_payload_selection_remains_availabl
         input_fields=[
             dict(
                 type="text",
-                provider="sensor",
+                descriptors={'role': "sensor"},
                 input_field="items",
                 input_index=1,
                 format=formatter,
             ),
         ],
     )
-    piece = tok(dict(provider="sensor", payload={"items": [0, 1]}))
+    piece = tok(dict(descriptors={'role': "sensor"}, payload={"items": [0, 1]}))
     np.testing.assert_array_equal(piece["token_ids"], list(map(ord, "chosen")))

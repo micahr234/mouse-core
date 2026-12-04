@@ -35,7 +35,7 @@ def _store(lengths):
     store = Datastore()
     for episode, count in enumerate(lengths):
         for _ in range(count):
-            store.append(data={"episode_index": episode, "provider": "sensor", "payload": {}})
+            store.append(data={"episode_index": episode, 'descriptors': {'role': "sensor"}, "payload": {}})
     return store
 
 

@@ -27,10 +27,10 @@ def make_tokenizer(format=compute_text, **options):
     return Tokenizer(
         tokenizers={"text": CharacterTokenizer()},
         input_fields=[
-            dict(type="text", provider="environment", format=format, **options),
+            dict(type="text", descriptors={'role': "sensor"}, format=format, **options),
             dict(
                 type="token",
-                provider="environment",
+                descriptors={'role': 'sensor'},
                 format="V",
                 head_output="all",
                 input_field="action_requested",
@@ -46,7 +46,7 @@ def make_tokenizer(format=compute_text, **options):
 def events(counts):
     return [
         dict(
-            provider="environment",
+            descriptors={'role': "sensor"},
             step_index=i,
             payload=dict(
                 count=n,
@@ -90,7 +90,7 @@ def test_callback_called_once_only_when_field_emits_and_gets_a_context_copy():
     original = deepcopy(source)
     assert tok(source)["token_ids"].tolist() == [46, 46, ord("V")]
     assert len(seen) == 1 and source == original
-    tok(dict(provider="environment", payload={"action_requested": None}))
+    tok(dict(descriptors={'role': "sensor"}, payload={"action_requested": None}))
     assert len(seen) == 1
 
 
@@ -100,16 +100,16 @@ def test_input_selection_is_available_by_name():
         input_fields=[
             dict(
                 type="text",
-                provider="sensor",
+                descriptors={'role': "sensor"},
                 input_field="action",
                 input_index=1,
                 format=selected_value,
             )
         ],
     )
-    source = dict(provider="sensor", payload={"action": [0, 1], "prefix": "p"})
+    source = dict(descriptors={'role': "sensor"}, payload={"action": [0, 1], "prefix": "p"})
     assert tok(source)["token_ids"].tolist() == list(map(ord, "p:B"))
-    assert tok(dict(provider="sensor", payload={"prefix": "p"}))["token_ids"].size == 0
+    assert tok(dict(descriptors={'role': "sensor"}, payload={"prefix": "p"}))["token_ids"].size == 0
 
 
 def test_callback_spec_roundtrips(tmp_path):
@@ -138,7 +138,7 @@ def test_callback_must_return_text(value):
 def test_callback_is_for_variable_length_text(kind):
     with pytest.raises(TypeError, match="format"):
         TokenizerModalitySpec(
-            type=kind, provider="sensor", input_field="x", format=compute_text
+            type=kind, descriptors={'role': "sensor"}, input_field="x", format=compute_text
         )
 
 
@@ -189,7 +189,7 @@ def test_empty_format_never_calls_backend_or_emits_readouts(kind, format):
     tok = Tokenizer(
         tokenizers={"text": unexpected_backend},
         input_fields=[
-            dict(type=kind, provider="environment", format=format, head_output="all"),
+            dict(type=kind, descriptors={'role': "sensor"}, format=format, head_output="all"),
         ],
     )
     (step,) = tok.encode(events([1]))
@@ -202,15 +202,15 @@ def test_token_format_callback_skips_or_emits_one_token():
         input_fields=[
             dict(
                 type="token",
-                provider="environment",
+                descriptors={'role': "sensor"},
                 format=lambda ctx: ctx["text"],
                 head_output="all",
             ),
         ],
     )
     for text, expected in [("", []), ("V", [ord("V")])]:
-        piece = tok(dict(provider="environment", payload={"text": text}))
+        piece = tok(dict(descriptors={'role': "sensor"}, payload={"text": text}))
         assert piece["token_ids"].tolist() == expected
         assert piece["head_mask"].tolist() == [True] * len(expected)
     with pytest.raises(ValueError, match="expected 1"):
-        tok(dict(provider="environment", payload={"text": "VV"}))
+        tok(dict(descriptors={'role': "sensor"}, payload={"text": "VV"}))
