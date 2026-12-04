@@ -34,6 +34,7 @@ from mouse_core.data.events import INDEX_FIELDS, EventLog
 from mouse_core.data.io_fields import coerce_io_fields
 from mouse_core.data.modality import (
     KIND_IMAGE,
+    KIND_NUMERIC,
     KIND_TEXT,
     KIND_TOKEN,
     TokenizerModalitySpec,
@@ -106,6 +107,8 @@ class Tokenizer:
     ``default`` is used for fields without a selector. IDs stay local to each
     backend; ``tokenizer_names[tokenizer_ids[i]]`` identifies token i's table.
     Dictionary names are sorted so insertion order cannot change routing.
+    Numeric inputs emit token_id=-1 for a Fourier-only position, with no
+    categorical base lookup. Their field identity is an explicit addition.
 
     Standard fast Hugging Face backends encode each field directly in Rust,
     without computing unused offsets or Python output dictionaries. HF owns
@@ -154,7 +157,9 @@ class Tokenizer:
         default = "default" if "default" in sources else self.tokenizer_names[0] if len(sources) == 1 else None
         field_tokenizers = []
         for spec in self.input_fields:
-            name = spec.tokenizer or default
+            # Numeric positions have no categorical content lookup. Their route
+            # is a placeholder; explicit additions retain their own routes.
+            name = self.tokenizer_names[0] if spec.type == KIND_NUMERIC else spec.tokenizer or default
             if name not in sources:
                 raise ValueError(f"Input field {_field_label(spec)!r} must select a configured tokenizer; got {name!r}")
             field_tokenizers.append(name)
@@ -260,7 +265,7 @@ class Tokenizer:
         if not steps:
             inputs.set_non_tensor("tokenizer_names", self.tokenizer_names)
             inputs.set_non_tensor("numeric_field_names", self.numeric_field_names)
-            for name in ("embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids"):
+            for name in ("embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids", "embedding_scales"):
                 inputs[name] = torch.empty((0, self._addition_width), dtype=inputs[name].dtype)
         return inputs, objective_data
 
@@ -320,7 +325,7 @@ class EventTokenStream:
     def _finish(self) -> StepTokens:
         pieces = self._pieces
         values = {name: np.concatenate([piece[name] for piece in pieces]) for name in
-                  ("token_ids", "numeric_values", "numeric_mask", "head_mask", "field_start_mask", "field_end_mask", "tokenizer_ids", "position_values", "position_mask", "numeric_field_ids", "embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids")}
+                  ("token_ids", "numeric_values", "numeric_mask", "head_mask", "field_start_mask", "field_end_mask", "tokenizer_ids", "position_values", "position_mask", "numeric_field_ids", "embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids", "embedding_scales")}
         objective = copy_keep_fields(self._labels,
                                     self.tokenizer.objective_fields if self.include_objectives else (),
                                     missing_values=self.tokenizer.objective_missing_values)
@@ -570,7 +575,7 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
     numeric_field_ids: list[int] = []
     position_values: list[float] = []
     position_mask: list[bool] = []
-    component_tokens, component_tables, component_values, component_numeric = [], [], [], []
+    component_tokens, component_tables, component_values, component_numeric, component_scales = [], [], [], [], []
 
     def _emit(
         emitted_ids: list[int], *, spec: TokenizerModalitySpec, field_id: int,
@@ -591,6 +596,7 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
         is_numeric = numeric_value is not None
         ids, tables, numbers, routes = ([-1] * additions._addition_width, [-1] * additions._addition_width,
                                          [0.] * additions._addition_width, [-1] * additions._addition_width)
+        scales = [0.] * additions._addition_width
         for j, component in enumerate(spec.embeddings):
             value = None
             if component.source is not None:
@@ -606,6 +612,7 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
                     if component.optional:
                         continue
                     raise ValueError(f"Null embedding source {component.source}")
+            scales[j] = component.scale
             if component.type == "token":
                 rendered = component.format.format(value=value)
                 encoded = additions._addition_encoders[component.tokenizer](rendered)
@@ -624,7 +631,8 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
                 numbers[j] = 2 * ((value - limits["min"]) / (limits["max"] - limits["min"])) - 1
                 routes[j] = additions.numeric_field_names.index("encoder:" + component.encoder)
         for target, vector in ((component_tokens, ids), (component_tables, tables),
-                               (component_values, numbers), (component_numeric, routes)):
+                               (component_values, numbers), (component_numeric, routes),
+                               (component_scales, scales)):
             target.extend([vector] * len(emitted_ids))
         token_ids.extend(emitted_ids)
         tokenizer_ids.extend([tokenizer_routes[field_id]] * len(emitted_ids))
@@ -644,6 +652,10 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
         spec = m.spec
         tokenizer = tokenizers[field_id]
         text_ids = text_encoders[field_id]
+        if m.kind == KIND_NUMERIC:
+            if _numeric_scaled(spec, row) is not None:
+                _emit([-1], spec=spec, field_id=field_id, head_output=spec.head_output)
+            continue
         if m.kind in (KIND_TEXT, KIND_TOKEN):
             rendered = _field_text_value(spec, row, context=context)
             if rendered is None or rendered == "":
@@ -675,6 +687,7 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
         embedding_tokenizer_ids=np.asarray(component_tables, dtype=np.int64).reshape(size),
         embedding_numeric_values=np.asarray(component_values, dtype=np.float64).reshape(size),
         embedding_numeric_ids=np.asarray(component_numeric, dtype=np.int64).reshape(size),
+        embedding_scales=np.asarray(component_scales, dtype=np.float32).reshape(size),
         token_ids=np.asarray(token_ids, dtype=np.int64),
         tokenizer_ids=np.asarray(tokenizer_ids, dtype=np.int64),
         numeric_values=np.asarray(numeric_values, dtype=np.float32),
@@ -688,7 +701,7 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
     )
 
 
-TOKENIZER_FORMAT = "mouse-core-tokenizer-v7"
+TOKENIZER_FORMAT = "mouse-core-tokenizer-v9"
 TOKENIZER_FILENAME = "tokenizer.json"
 
 

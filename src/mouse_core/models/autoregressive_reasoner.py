@@ -95,6 +95,7 @@ class AutoregressiveReasoner(nn.Module):
             embedding_tokenizer_ids=tensors.get("embedding_tokenizer_ids"),
             embedding_numeric_values=tensors.get("embedding_numeric_values"),
             embedding_numeric_ids=tensors.get("embedding_numeric_ids"),
+            embedding_scales=tensors.get("embedding_scales"),
         )
         return embeds
 

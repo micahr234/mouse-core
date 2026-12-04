@@ -26,7 +26,7 @@ import torch
 from .token_batch import StepTokens
 
 
-_FORMAT = 2
+_FORMAT = 3
 
 
 def _identity(value: str, name: str) -> str:
@@ -90,6 +90,7 @@ def _snapshot(steps: Sequence[StepTokens]) -> list[StepTokens]:
             embedding_tokenizer_ids=optional_array(step.embedding_tokenizer_ids),
             embedding_numeric_values=optional_array(step.embedding_numeric_values),
             embedding_numeric_ids=optional_array(step.embedding_numeric_ids),
+            embedding_scales=optional_array(step.embedding_scales),
 
             numeric_values=np.array(step.numeric_values, copy=True),
             numeric_mask=np.array(step.numeric_mask, copy=True),

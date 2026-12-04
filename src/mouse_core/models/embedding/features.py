@@ -7,6 +7,29 @@ from .fourier import FourierFeatures, check_num_frequencies
 from .position import PositionFeatures, validate_position_tensors
 
 
+
+def validate_content_tokens(token_ids, numeric_mask):
+    """The -1 content sentinel denotes a numeric-only position, never a table row."""
+    missing = token_ids == -1
+    if bool((token_ids < -1).any()):
+        raise ValueError("Content token IDs must be nonnegative or -1 for numeric inputs")
+    if bool(missing.any()) and (numeric_mask is None or numeric_mask.shape != token_ids.shape
+                               or numeric_mask.dtype != torch.bool or numeric_mask.device != token_ids.device
+                               or bool((missing & ~numeric_mask).any())):
+        raise ValueError("Content token ID -1 requires a numeric input")
+
+
+def validate_embedding_scales(scales, tokens, *components):
+    """Validate optional broadcast weights without changing vector magnitudes."""
+    if scales is None:
+        return
+    if (not isinstance(scales, torch.Tensor) or scales.ndim != 2
+            or scales.shape[0] != tokens.numel() or scales.device != tokens.device
+            or not scales.is_floating_point() or not bool(scales.isfinite().all())
+            or bool((scales < 0).any())
+            or any(value is not None and value.shape != scales.shape for value in components)):
+        raise ValueError("Embedding scales must be finite nonnegative [tokens, components] matching additions")
+
 class FeatureAdditions(nn.Module):
     """Add scalar features once at the input of the transformer.
 
@@ -43,7 +66,7 @@ class FeatureAdditions(nn.Module):
 
     def forward(self, embeddings, *, numeric_values=None, numeric_mask=None,
                 numeric_field_ids=None, numeric_field_names=(), position_values=None, position_mask=None,
-                embedding_numeric_values=None, embedding_numeric_ids=None):
+                embedding_numeric_values=None, embedding_numeric_ids=None, embedding_scales=None):
         # Shape/device validation uses one representative value per token.
         tokens = embeddings[:, 0]
         if (numeric_values is None) != (numeric_mask is None):
@@ -86,7 +109,10 @@ class FeatureAdditions(nn.Module):
                 for index, projection in enumerate(self.numeric):
                     chosen = ids[:, column] == index
                     if bool(chosen.any()):
-                        embeddings[chosen] = embeddings[chosen] + projection(values[chosen, column])
+                        addition = projection(values[chosen, column])
+                        if embedding_scales is not None:
+                            addition = addition * embedding_scales[chosen, column, None]
+                        embeddings[chosen] = embeddings[chosen] + addition
         validate_position_tensors(tokens, position_values, position_mask)
         if position_values is not None and position_mask is not None and bool(position_mask.any()):
             if self.position is None:

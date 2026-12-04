@@ -279,7 +279,7 @@ def test_token_formatting_lookup_and_single_token_constraint():
     with pytest.raises(ValueError, match='placeholders'):
         replace(tok.input_fields[0], special=True)
     with pytest.raises(ValueError, match='unknown tokenizer modality'):
-        TokenizerModalitySpec(type='numeric', descriptors={'role': 'sensor'})
+        TokenizerModalitySpec(type='unknown', descriptors={'role': 'sensor'})
 
 
 @pytest.mark.parametrize('settings', [{}, {'fourier_min': 0.}, {'fourier_max': 1.},
@@ -314,8 +314,12 @@ def test_time_notebook_broadcast_additions_and_gradients(tmp_path):
                            numeric_field_names=tok.numeric_field_names, num_frequencies=4)
     names = ('token_ids', 'tokenizer_ids', 'tokenizer_names', 'numeric_values', 'numeric_mask',
              'numeric_field_ids', 'numeric_field_names', 'embedding_token_ids',
-             'embedding_tokenizer_ids', 'embedding_numeric_values', 'embedding_numeric_ids')
+             'embedding_tokenizer_ids', 'embedding_numeric_values', 'embedding_numeric_ids', 'embedding_scales')
     embedded = model(**{key: packed[key] for key in names})
+    expected = (model.embeddings['text'].embed_tokens(packed['token_ids'])
+                + model.features.numeric[0](packed['embedding_numeric_values'][:, 0]))
+    torch.testing.assert_close(embedded, expected)
+    assert (packed['embedding_scales'] == 1).all()
     embedded.square().mean().backward()
     assert model.features.numeric[0].proj.weight.grad.abs().sum() > 0
     assert len(embedded) == len(namespace['timed']['token_ids'])

@@ -5,7 +5,7 @@ import torch
 from torch import nn
 
 from mouse_core.models.embedding.token import Embedding
-from mouse_core.models.embedding.features import FeatureAdditions
+from mouse_core.models.embedding.features import FeatureAdditions, validate_embedding_scales, validate_content_tokens
 
 
 class MultiEmbedding(nn.Module):
@@ -51,7 +51,7 @@ class MultiEmbedding(nn.Module):
         numeric_mask: torch.Tensor | None = None,
         numeric_field_ids: torch.Tensor | None = None, numeric_field_names: Sequence[str] = (),
         position_values: torch.Tensor | None = None, position_mask: torch.Tensor | None = None,
-        embedding_token_ids=None, embedding_tokenizer_ids=None, embedding_numeric_values=None, embedding_numeric_ids=None,
+        embedding_token_ids=None, embedding_tokenizer_ids=None, embedding_numeric_values=None, embedding_numeric_ids=None, embedding_scales=None,
     ) -> torch.Tensor:
         """Route prepared tensors without transferring them between devices."""
         if (tuple(tokenizer_names) != tuple(sorted(set(tokenizer_names)))
@@ -67,12 +67,14 @@ class MultiEmbedding(nn.Module):
         first = next(self.parameters())
         if any(parameter.device != token_ids.device for parameter in self.parameters()):
             raise ValueError("Input tensors and all embedding tables must be on the same device")
+        validate_content_tokens(token_ids, numeric_mask)
         output = first.new_zeros((token_ids.numel(), self.hidden_dim))
         for index, name in enumerate(tokenizer_names):
-            selected = tokenizer_ids == index
+            selected = (tokenizer_ids == index) & (token_ids >= 0)
             if not bool(selected.any()):
                 continue
             output[selected] = self.embeddings[name](token_ids[selected])
+        validate_embedding_scales(embedding_scales, token_ids, embedding_token_ids, embedding_numeric_ids)
         if (embedding_token_ids is None) != (embedding_tokenizer_ids is None):
             raise ValueError("Embedding token IDs and tokenizer routes must be supplied together")
         if embedding_token_ids is not None:
@@ -90,10 +92,14 @@ class MultiEmbedding(nn.Module):
                 for index, name in enumerate(tokenizer_names):
                     chosen = embedding_tokenizer_ids[:, column] == index
                     if bool(chosen.any()):
-                        output[chosen] = output[chosen] + self.embeddings[name](embedding_token_ids[chosen, column])
+                        addition = self.embeddings[name](embedding_token_ids[chosen, column])
+                        if embedding_scales is not None:
+                            addition = addition * embedding_scales[chosen, column, None]
+                        output[chosen] = output[chosen] + addition
         return self.features(
             output, numeric_values=numeric_values, numeric_mask=numeric_mask,
             numeric_field_ids=numeric_field_ids, numeric_field_names=numeric_field_names,
             position_values=position_values, position_mask=position_mask,
             embedding_numeric_values=embedding_numeric_values, embedding_numeric_ids=embedding_numeric_ids,
+            embedding_scales=embedding_scales,
         )

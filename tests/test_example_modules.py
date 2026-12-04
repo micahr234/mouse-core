@@ -490,7 +490,7 @@ def test_cartpole_encoder_uses_configured_fourier_features_for_observations():
                     if isinstance(key, ast.Constant) and key.value == 'type')
         if isinstance(kind, ast.Constant) and any(isinstance(key, ast.Constant) and key.value == 'numeric_field' for key in field.keys):
             input_fields.append({**ast.literal_eval(field), 'descriptors': {'role': "sensor"}})
-    assert [(field["input_field"], field["format"]) for field in input_fields] == [("cart_position", "x"), ("pole_angle", "t")]
+    assert [(field["input_field"], field["embeddings"][0]["format"]) for field in input_fields] == [("cart_position", "x"), ("pole_angle", "t")]
     input_fields.append({'descriptors': {'role': "sensor"}, 'type': 'token', 'format': '\n', 'head_output': "all"})
 
     class FieldTokenizer:
@@ -508,6 +508,11 @@ def test_cartpole_encoder_uses_configured_fourier_features_for_observations():
         first_readout = encoder(first)['z']
         second_readout = encoder(second)['z']
     assert not torch.allclose(first_readout, second_readout)
+    cached = encoder(first, use_cache=True)
+    try:
+        torch.testing.assert_close(cached['z'][0], first_readout)
+    finally:
+        cached['cache'].close()
 
 
 @pytest.mark.flex_training(default_device=False)

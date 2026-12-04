@@ -10,7 +10,7 @@ from transformers import (
     Qwen3Config, Qwen3ForCausalLM, PreTrainedModel,
 )
 
-from mouse_core.models import Backbone, Embedding, LoRAConfig
+from mouse_core.models import Backbone, Embedding, LoRAConfig, MultiEmbedding
 
 
 def _source(kind) -> PreTrainedModel:
@@ -126,3 +126,56 @@ def test_embedding_trainability_is_independent_of_backbone_lora():
     embedding.embed_tokens.requires_grad_(False)
     assert embedding.features.numeric[0] is not None and embedding.features.numeric[0].get_parameter("proj.weight").requires_grad
     assert any(p.requires_grad for p in backbone.parameters())
+
+
+@pytest.mark.parametrize("init_rms", [0.02, 0.2, 1.0])
+def test_new_table_rms_and_fourier_scale_are_initialization_only(init_rms):
+    torch.manual_seed(42)
+    embedding = Embedding(vocab_size=128, hidden_dim=256, init_rms=init_rms,
+                          numeric_field_names=("value",), num_frequencies=16,
+                          position_num_frequencies=16)
+    rms = lambda x: x.detach().square().mean().sqrt().item()
+    assert rms(embedding.embed_tokens.weight) == pytest.approx(init_rms, rel=0.03)
+    values = torch.linspace(-0.99, 0.99, 257)
+    assert rms(embedding.features.numeric[0](values)) == pytest.approx(init_rms, rel=0.1)
+    assert rms(embedding.features.position(values)) == pytest.approx(init_rms, rel=0.1)
+    ids = torch.tensor([0, 1])
+    before = embedding(ids).detach().clone()
+    with torch.no_grad():
+        embedding.embed_tokens.weight.mul_(3)
+    torch.testing.assert_close(embedding(ids), before * 3)
+    embedding(ids).sum().backward()
+    torch.testing.assert_close(embedding.embed_tokens.weight.grad[:2], torch.ones(2, 256))
+
+
+@pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), True, "0.02"])
+def test_invalid_initial_rms(value):
+    with pytest.raises(ValueError, match="init_rms"):
+        Embedding(vocab_size=4, hidden_dim=8, init_rms=value)
+
+
+def test_initial_rms_does_not_rescale_pretrained_tables(monkeypatch):
+    torch.manual_seed(42)
+    table = torch.nn.Embedding(128, 256)
+    with torch.no_grad():
+        table.weight.normal_(mean=0.01, std=0.02)
+    original = table.weight.detach().clone()
+    monkeypatch.setattr("mouse_core.models.embedding.token.load_token_table", lambda *args: table)
+    with pytest.raises(ValueError, match="only applies to new tables"):
+        Embedding(pretrained="reference", init_rms=0.02)
+    reference = Embedding(pretrained="reference")
+    reference_rms = original.square().mean().sqrt().item()
+    fresh = Embedding(vocab_size=32, hidden_dim=256, init_rms=reference_rms)
+    combined = MultiEmbedding(embeddings={"text": reference, "identity": fresh},
+                              numeric_field_names=("value",), num_frequencies=16)
+    torch.testing.assert_close(reference.embed_tokens.weight, original, rtol=0, atol=0)
+    assert fresh.embed_tokens.weight.square().mean().sqrt().item() == pytest.approx(reference_rms, rel=0.05)
+    numeric = combined.features.numeric[0](torch.linspace(-0.99, 0.99, 257))
+    assert numeric.square().mean().sqrt().item() == pytest.approx(reference_rms, rel=0.1)
+
+
+def test_initial_rms_does_not_change_checkpoint_weights():
+    original = Embedding(vocab_size=32, hidden_dim=64, init_rms=0.02)
+    restored = Embedding(vocab_size=32, hidden_dim=64, init_rms=1.0)
+    restored.load_state_dict(original.state_dict())
+    torch.testing.assert_close(original(torch.tensor([0, 1])), restored(torch.tensor([0, 1])), rtol=0, atol=0)

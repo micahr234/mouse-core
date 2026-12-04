@@ -1090,6 +1090,90 @@ embedded = embedding(
 )
 ```
 
+New tables accept `init_rms`, the expected root mean square of their initial
+zero-mean Gaussian weights. Omission keeps the default of 1.0. Set this explicitly
+when combining a new vocabulary with pretrained embeddings:
+
+```python
+text_embedding = Embedding(pretrained=TEXT_CHECKPOINT)
+reference_rms = text_embedding.embed_tokens.weight.detach().square().mean().sqrt().item()
+identity_embedding = Embedding(
+    vocab_size=NUM_IDENTITIES,
+    hidden_dim=text_embedding.hidden_dim,
+    init_rms=reference_rms,
+)
+embedding = MultiEmbedding(
+    embeddings={"text": text_embedding, "identity": identity_embedding},
+    numeric_field_names=tokenizer.numeric_field_names,
+    num_frequencies=16,
+)
+```
+
+`init_rms` scales only the initial new weights; forward passes do not normalize
+embeddings, and training can change their magnitudes. Do not supply it with
+`pretrained=`: those weights are preserved. Fourier projections follow the table
+RMS at construction (the pooled RMS for `MultiEmbedding`). Independent pretrained
+tables retain their own scales; routing them together does not equalize them.
+Loading a checkpoint restores its learned weights regardless of initialization.
+Adding special tokens retains the existing mean-vector initialization.
+
+Each extra embedding can also specify `scale` (default 1.0). This finite,
+nonnegative multiplier applies to the vector after its table lookup or Fourier
+projection, not to the input value or Fourier frequencies. It is saved in the
+tokenizer specification and broadcast to every content token emitted by that
+entry. A scale of zero disables that contribution. This is a fixed weight, not
+RMS normalization or a constraint on learned weights.
+
+Field/type identity is opt-in, using the same explicit additions as other context:
+
+```python
+input_fields = [
+    {
+        "type": "text",
+        "tokenizer": "text",
+        "input_field": "message",
+        "format": "{message}",
+        "embeddings": [
+            {"type": "token", "tokenizer": "types", "format": "message", "scale": 0.5},
+            {"type": "numeric", "encoder": "elapsed_time",
+             "source": ["descriptors", "elapsed_seconds"], "scale": 1.0},
+        ],
+    },
+]
+```
+
+Configure `types` as a named tokenizer and supply its embedding table with a
+suitable `init_rms`. The constant `message` identity is added only to this entry's
+tokens. An entry with no such addition gets no type embedding; its content tokens
+still have their ordinary token embeddings. Reusing the tokenizer and identity
+shares the vector across entries, while their individual scales may differ.
+Model calls must forward `embedding_scales` alongside the other component arrays.
+
+For a scalar observation, `type="numeric"` emits the Fourier value itself, with
+no base categorical lookup. An explicit type addition preserves the familiar
+field-label-plus-value representation:
+
+```python
+{
+    "type": "numeric",
+    "descriptors": {"role": "observation"},
+    "input_field": "cart_position",
+    "numeric_field": "cart_position",
+    "fourier_min": -4.8,
+    "fourier_max": 4.8,
+    "embeddings": [
+        {"type": "token", "tokenizer": "text", "format": "x", "scale": 1.0},
+    ],
+}
+```
+
+This produces the same `embedding("x") + Fourier(cart_position)` as the original
+CartPole example. Omitting the addition produces only the Fourier vector.
+The CartPole and Pendulum notebooks retain their existing field labels, numeric
+bounds, token counts, and objectives. Text examples keep their content tokens.
+Numeric-only positions use content token ID -1 internally; this is a sentinel,
+not a vocabulary entry or another sequence position.
+
 The embedding tables must have the same hidden dimension as the backbone.
 They can be frozen or trained independently, for example
 `embedding.embeddings["text"].requires_grad_(False)`. No tokens are added by
@@ -1234,12 +1318,13 @@ GNU General Public License v3.0 — see [LICENSE](LICENSE).
 
 ### Optional numeric and position additions
 
-The token types are `text`, `token`, and `image`. `token` uses the same formatting,
+The content types are `text`, `token`, `image`, and `numeric`. `token` uses the same formatting,
 function calls, and indexing as `text`, but must produce exactly one token. `special=True`
 registers a literal token; dynamically formatted tokens use the existing vocabulary.
 
-Any of these types can add a numeric measurement and a position to every token
-it produces, without emitting extra tokens:
+`numeric` emits one Fourier value with optional explicit identity additions.
+The other content types can add a numeric measurement and a position to every
+token they produce, without emitting extra tokens:
 
 ```python
 {

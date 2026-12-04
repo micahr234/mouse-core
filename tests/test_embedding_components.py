@@ -30,7 +30,7 @@ def arguments(tokens):
     return {k: tokens[k] for k in tokens.keys() if k in {
         'token_ids', 'tokenizer_ids', 'tokenizer_names', 'numeric_values', 'numeric_mask',
         'numeric_field_ids', 'numeric_field_names', 'position_values', 'position_mask',
-        'embedding_token_ids', 'embedding_tokenizer_ids', 'embedding_numeric_values', 'embedding_numeric_ids'}}
+        'embedding_token_ids', 'embedding_tokenizer_ids', 'embedding_numeric_values', 'embedding_numeric_ids', 'embedding_scales'}}
 
 
 def test_broadcast_shared_lookup_gradients_and_numeric_encoder():
@@ -144,3 +144,145 @@ def test_environment_writer_preserves_dataset_descriptors_as_owned_snapshots():
     assert [r['descriptors']['role'] for r in rows] == ['observation', 'reward', 'lifecycle']
     assert all(r['descriptors']['time'] == 12.125 for r in rows)
     assert all(r['descriptors']['instrument'] == {'serial': 'A'} for r in log.events)
+
+
+@pytest.mark.parametrize("numeric_scale", [0., 2.])
+def test_component_scales_apply_to_outputs_and_gradients(numeric_scale, tmp_path):
+    tok = tokenizer()
+    tok.input_fields[0].embeddings[0].scale = .25
+    tok.input_fields[0].embeddings[1].scale = numeric_scale
+    tokens, _ = tok.pack_rows(rows=[[event()]])
+    assert tokens['embedding_scales'].tolist() == [[.25, numeric_scale]] * 2
+    embedding = MultiEmbedding(embeddings={name: Embedding(vocab_size=len(backend), hidden_dim=8)
+                                          for name, backend in tok.tokenizers.items()},
+                               numeric_field_names=tok.numeric_field_names, num_frequencies=4)
+    expected = (embedding.embeddings['text'].embed_tokens(tokens['token_ids'])
+                + .25 * embedding.embeddings['owners'].embed_tokens(torch.tensor([0, 0]))
+                + numeric_scale * embedding.features.numeric[0](torch.tensor([-.5, -.5], dtype=torch.float64)))
+    actual = embedding(**arguments(tokens))
+    torch.testing.assert_close(actual, expected)
+    actual.sum().backward()
+    torch.testing.assert_close(embedding.embeddings['owners'].embed_tokens.weight.grad[0], torch.full((8,), .5))
+    if numeric_scale == 0:
+        assert embedding.features.numeric[0].proj.weight.grad.count_nonzero() == 0
+    save_tokenizer(tokenizer=tok, path=tmp_path)
+    restored = load_tokenizer(repo_id_or_path=str(tmp_path), tokenizers=tok.tokenizers)
+    np.testing.assert_array_equal(restored(event())['embedding_scales'], tok(event())['embedding_scales'])
+    with TokenCache(content_version='scaled-components', max_memory_bytes=0, directory=tmp_path) as cache:
+        cache.put('one', tok.encode([event()]))
+        np.testing.assert_array_equal(cache.get('one')[0].embedding_scales, tok(event())['embedding_scales'])
+
+
+def test_field_type_is_explicit_and_broadcast_to_all_content_tokens():
+    backend = tokenizer().tokenizers['text']
+    tok = Tokenizer(tokenizers={'text': backend, 'types': {'type': 'vocabulary', 'tokens': ['message']}}, input_fields=[
+        dict(type='text', tokenizer='text', input_field='typed', format='{typed}', embeddings=[
+            dict(type='token', tokenizer='types', format='message', scale=.5)]),
+        dict(type='text', tokenizer='text', input_field='plain', format='{plain}')])
+    encoded = tok(dict(descriptors={}, payload={'typed': 'hello world', 'plain': 'hello world'}))
+    assert encoded['token_ids'].tolist() == [1, 2, 1, 2]
+    assert encoded['embedding_token_ids'].tolist() == [[0], [0], [-1], [-1]]
+    assert encoded['embedding_scales'].tolist() == [[.5], [.5], [0.], [0.]]
+
+
+def test_single_table_addition_scale_and_no_forward_normalization():
+    tok = Tokenizer(tokenizers={'word': {'type': 'vocabulary', 'tokens': ['a']}}, input_fields=[
+        dict(type='token', tokenizer='word', input_field='value', format='{value}', embeddings=[
+            dict(type='token', tokenizer='word', format='a', scale=.25)])])
+    tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, descriptors={}, payload={'value':'a'})]])
+    embedding = Embedding(vocab_size=1, hidden_dim=8, init_rms=.02)
+    torch.testing.assert_close(embedding(**arguments(tokens)), 1.25 * embedding.embed_tokens(tokens['token_ids']))
+    for scales in (torch.tensor([[float('nan')]]), torch.tensor([[-1.]]), torch.ones(1, 2)):
+        bad = arguments(tokens) | {'embedding_scales': scales}
+        with pytest.raises(ValueError, match='Embedding scales'):
+            embedding(**bad)
+
+
+@pytest.mark.parametrize('scale', [-1., float('nan'), float('inf'), True, '1.0'])
+def test_component_scale_validation(scale):
+    with pytest.raises(ValueError, match='scale'):
+        Tokenizer(tokenizers={'word': {'type': 'vocabulary', 'tokens': ['a']}}, input_fields=[
+            dict(type='token', tokenizer='word', format='a', embeddings=[
+                dict(type='token', tokenizer='word', format='a', scale=scale)])])
+
+
+@pytest.mark.parametrize('number,count', [('18', 2), ('19', 4)])
+@pytest.mark.parametrize('multi', [False, True])
+def test_numeric_notebook_identity_migration_preserves_values_and_gradients(number, count, multi):
+    import ast
+    import json
+    from pathlib import Path
+    from copy import deepcopy
+    notebook = next((Path(__file__).resolve().parents[1] / 'examples').glob(number + '_*.ipynb'))
+    fields = []
+    for cell in json.loads(notebook.read_text())['cells']:
+        if cell['cell_type'] != 'code':
+            continue
+        for node in ast.walk(ast.parse(''.join(cell['source']))):
+            if not isinstance(node, ast.Dict):
+                continue
+            try:
+                value = ast.literal_eval(node)
+            except (TypeError, ValueError):
+                continue
+            if value.get('type') == 'numeric':
+                fields.append(value)
+    assert len(fields) == count
+    previous = []
+    labels = []
+    for field in fields:
+        old = deepcopy(field)
+        identity, = old.pop('embeddings')
+        assert identity['scale'] == 1.0
+        labels.append(identity['format'])
+        old.update(type='token', tokenizer=identity['tokenizer'], format=identity['format'])
+        previous.append(old)
+    backends = {'text': {'type': 'vocabulary', 'tokens': labels}}
+    new_tok = Tokenizer(tokenizers=backends, input_fields=fields)
+    old_tok = Tokenizer(tokenizers=backends, input_fields=previous)
+    rows = []
+    for i, field in enumerate(fields):
+        low, high = field['fourier_min'], field['fourier_max']
+        rows.append(dict(step_index=i, descriptors=field['descriptors'],
+                         payload={field['input_field']: low + .37 * (high-low)}))
+    new_tokens, _ = new_tok.pack_rows(rows=[rows])
+    old_tokens, _ = old_tok.pack_rows(rows=[rows])
+    assert (new_tokens['token_ids'] == -1).all()
+    assert len(new_tokens['token_ids']) == len(old_tokens['token_ids']) == count
+    assert new_tok.numeric_field_names == old_tok.numeric_field_names
+    torch.manual_seed(42)
+    kwargs = dict(numeric_field_names=new_tok.numeric_field_names, num_frequencies=4)
+    if multi:
+        model = MultiEmbedding(embeddings={'text': Embedding(vocab_size=len(labels), hidden_dim=16)}, **kwargs)
+    else:
+        model = Embedding(vocab_size=len(labels), hidden_dim=16, **kwargs)
+    old_model = deepcopy(model)
+    actual = model(**arguments(new_tokens))
+    expected = old_model(**arguments(old_tokens))
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    actual.square().sum().backward()
+    expected.square().sum().backward()
+    for new, old in zip(model.parameters(), old_model.parameters()):
+        torch.testing.assert_close(new.grad, old.grad, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('multi', [False, True])
+def test_numeric_input_without_identity_has_no_categorical_embedding(multi):
+    tok = Tokenizer(tokenizers={'text': {'type':'vocabulary', 'tokens':['unused']}}, input_fields=[
+        dict(type='numeric', input_field='value', numeric_field='value', fourier_min=-1., fourier_max=1.)])
+    tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, descriptors={}, payload={'value':0.})]])
+    kwargs = dict(numeric_field_names=tok.numeric_field_names, num_frequencies=4)
+    if multi:
+        model = MultiEmbedding(embeddings={'text': Embedding(vocab_size=1, hidden_dim=8)}, **kwargs)
+        table = model.embeddings['text'].embed_tokens
+    else:
+        model = Embedding(vocab_size=1, hidden_dim=8, **kwargs)
+        table = model.embed_tokens
+    expected = model.features.numeric[0](tokens['numeric_values'])
+    torch.testing.assert_close(model(**arguments(tokens)), expected)
+    with torch.no_grad():
+        table.weight.fill_(999.)
+    torch.testing.assert_close(model(**arguments(tokens)), expected)
+    invalid = arguments(tokens) | {'numeric_mask': torch.tensor([False])}
+    with pytest.raises(ValueError, match='requires a numeric input'):
+        model(**invalid)

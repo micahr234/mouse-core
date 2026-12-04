@@ -20,6 +20,7 @@ from mouse_core.data.callbacks import accepts_context
 KIND_TEXT = "text"
 KIND_TOKEN = "token"
 KIND_IMAGE = "image"
+KIND_NUMERIC = "numeric"
 
 
 @dataclass
@@ -31,8 +32,13 @@ class EmbeddingComponentSpec:
     format: str | None = None
     encoder: str | None = None
     optional: bool = False
+    scale: float = 1.0
 
     def __post_init__(self):
+        if (isinstance(self.scale, bool) or not isinstance(self.scale, (int, float))
+                or not math.isfinite(self.scale) or self.scale < 0):
+            raise ValueError("Embedding scale must be a finite nonnegative number")
+        self.scale = float(self.scale)
         if self.type not in ("token", "numeric"):
             raise ValueError("Embedding additions support token or numeric")
         if type(self.optional) is not bool:
@@ -76,6 +82,8 @@ class TokenizerModalitySpec:
     is one span, not multiple generation requests. The final selected readout in
     a step is its decision boundary; the model owns continuation behavior.
 
+    Numeric inputs emit one Fourier value token, without a categorical base.
+    Add a field identity explicitly through embeddings when needed.
     Numeric additions use payload fields; position additions use descriptor fields and explicit
     finite Fourier bounds (min < max), scaled to [-1,1] without clipping.
     Missing additions contribute nothing. Numeric projections are specific to
@@ -109,6 +117,7 @@ class TokenizerModalitySpec:
         "text",
         "token",
         "image",
+        "numeric",
     )
 
     def __post_init__(self) -> None:
@@ -184,6 +193,15 @@ class TokenizerModalitySpec:
                 f"expected one of {self._VALID_TYPES}"
             )
         object.__setattr__(self, "type", k)
+        if k == "numeric":
+            if self.numeric_field is None or self.input_field != self.numeric_field:
+                raise ValueError("Numeric inputs require input_field and numeric_field to name the same payload field")
+            if self.tokenizer is not None:
+                raise ValueError("Numeric inputs use a Fourier projection; select tokenizers on their extra embeddings")
+            self._reject_input_index(k)
+            self._reject_text_format(k)
+            self._reject_max_tokens(k)
+            return
         if k == "text":
             self._init_text()
             return
@@ -475,6 +493,8 @@ def resolve_tokenizer_modalities(
             meta.append(
                 TokenizerModalityMeta(spec=spec, kind=KIND_TOKEN)
             )
+        elif k == "numeric":
+            meta.append(TokenizerModalityMeta(spec=spec, kind=KIND_NUMERIC))
         elif k == "image":
             meta.append(
                 TokenizerModalityMeta(
