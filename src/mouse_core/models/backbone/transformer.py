@@ -256,8 +256,10 @@ class Backbone(BaseBackbone):
                 "Backbone requires pretrained= or architecture= "
                 "('llama', 'qwen3', or 'hf')."
             )
-        if {"vocab_size", "num_frequencies"} & config_kwargs.keys():
-            raise TypeError("Configure vocab_size and num_frequencies on Embedding, not Backbone.")
+        if "num_frequencies" in config_kwargs:
+            raise TypeError("num_frequencies is removed; Fourier feature count follows hidden_dim.")
+        if "vocab_size" in config_kwargs:
+            raise TypeError("Configure vocab_size on Embedding, not Backbone.")
 
         if pretrained is not None:
             self._init_from_pretrained(

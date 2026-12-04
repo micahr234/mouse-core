@@ -1094,7 +1094,7 @@ def test_zero_numeric_values_keep_their_mask_through_prefix_packing_and_embeddin
     assert tensors["head_mask"].nonzero(as_tuple=True)[0].tolist() == [1, 4]
     assert batch_objective_data["step_ids"].tolist() == [0, 1]
 
-    embedding = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=tokenizer.numeric_field_names, num_frequencies=2)
+    embedding = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=tokenizer.numeric_field_names, numeric_encoding="fourier")
     assert embedding.features.numeric[0] is not None
     with torch.no_grad():
         embedding.embed_tokens.weight.zero_()
@@ -1250,7 +1250,7 @@ def test_numeric_embed_adds_fourier_of_the_scaled_value() -> None:
         ],
         tokenizers={"default": _FakeTokenizer()},
     )
-    fresh = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=tokenizer.numeric_field_names, num_frequencies=4)
+    fresh = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=tokenizer.numeric_field_names, numeric_encoding="fourier")
     assert fresh.features.numeric[0] is not None
     assert torch.count_nonzero(fresh.features.numeric[0].get_parameter("proj.weight")) > 0
     low = encode_measurement(tokenizer, {"action": 0, "observation": -0.5})
@@ -1327,8 +1327,7 @@ def test_token_field_emits_one_text_token() -> None:
     assert TokenizerModalitySpec(descriptors={'role': "sensor"}, type="token", format="{value}").input_field is None
 
 
-def test_num_frequencies_must_be_a_positive_int() -> None:
+def test_frequency_count_is_not_a_constructor_setting() -> None:
     import pytest
-
-    with pytest.raises(ValueError, match="num_frequencies"):
-        Embedding(hidden_dim=4, vocab_size=8, num_frequencies=0)
+    with pytest.raises(TypeError, match="num_frequencies"):
+        Embedding(hidden_dim=4, vocab_size=8, num_frequencies=2)

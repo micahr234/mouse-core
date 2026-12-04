@@ -117,7 +117,7 @@ def test_numeric_and_image_backends_route_to_their_own_tables():
     inputs, inputs_objective_data = tok.pack_rows(rows=[[dict(descriptors={'role': 'sensor'}, step_index=0, payload={'value': 1.5, 'image': [1, 2]})]])
     model = MultiEmbedding(embeddings={'numeric': Embedding(vocab_size=4, hidden_dim=8),
                                       'image': Embedding(vocab_size=3, hidden_dim=8)},
-                           num_frequencies=2, numeric_field_names=tok.numeric_field_names)
+                           numeric_encoding="fourier", numeric_field_names=tok.numeric_field_names)
     actual = _embed(model, inputs)
     expected = torch.cat([
         model.embeddings['numeric'](torch.tensor([2])) + model.features.numeric[0](torch.tensor([.5])),

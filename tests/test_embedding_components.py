@@ -42,7 +42,7 @@ def test_broadcast_shared_lookup_gradients_and_numeric_encoder():
     assert tokens['embedding_numeric_values'][:,1].tolist() == [-.5] * 4
     embedding = MultiEmbedding(embeddings={name: Embedding(vocab_size=len(backend), hidden_dim=8)
                                           for name, backend in tok.tokenizers.items()},
-                               numeric_field_names=tok.numeric_field_names, num_frequencies=4)
+                               numeric_field_names=tok.numeric_field_names, numeric_encoding="fourier")
     result = embedding(**arguments(tokens))
     expected = (embedding.embeddings['text'].embed_tokens(tokens['token_ids'])
                 + embedding.embeddings['owners'].embed_tokens(torch.tensor([0,0,1,1]))
@@ -155,7 +155,7 @@ def test_component_scales_apply_to_outputs_and_gradients(numeric_scale, tmp_path
     assert tokens['embedding_scales'].tolist() == [[.25, numeric_scale]] * 2
     embedding = MultiEmbedding(embeddings={name: Embedding(vocab_size=len(backend), hidden_dim=8)
                                           for name, backend in tok.tokenizers.items()},
-                               numeric_field_names=tok.numeric_field_names, num_frequencies=4)
+                               numeric_field_names=tok.numeric_field_names, numeric_encoding="fourier")
     expected = (embedding.embeddings['text'].embed_tokens(tokens['token_ids'])
                 + .25 * embedding.embeddings['owners'].embed_tokens(torch.tensor([0, 0]))
                 + numeric_scale * embedding.features.numeric[0](torch.tensor([-.5, -.5], dtype=torch.float64)))
@@ -251,7 +251,7 @@ def test_numeric_notebook_identity_migration_preserves_values_and_gradients(numb
     assert len(new_tokens['token_ids']) == len(old_tokens['token_ids']) == count
     assert new_tok.numeric_field_names == old_tok.numeric_field_names
     torch.manual_seed(42)
-    kwargs = dict(numeric_field_names=new_tok.numeric_field_names, num_frequencies=4)
+    kwargs = dict(numeric_field_names=new_tok.numeric_field_names, numeric_encoding="fourier")
     if multi:
         model = MultiEmbedding(embeddings={'text': Embedding(vocab_size=len(labels), hidden_dim=16)}, **kwargs)
     else:
@@ -271,7 +271,7 @@ def test_numeric_input_without_identity_has_no_categorical_embedding(multi):
     tok = Tokenizer(tokenizers={'text': {'type':'vocabulary', 'tokens':['unused']}}, input_fields=[
         dict(type='numeric', input_field='value', numeric_field='value', fourier_min=-1., fourier_max=1.)])
     tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, descriptors={}, payload={'value':0.})]])
-    kwargs = dict(numeric_field_names=tok.numeric_field_names, num_frequencies=4)
+    kwargs = dict(numeric_field_names=tok.numeric_field_names, numeric_encoding="fourier")
     if multi:
         model = MultiEmbedding(embeddings={'text': Embedding(vocab_size=1, hidden_dim=8)}, **kwargs)
         table = model.embeddings['text'].embed_tokens

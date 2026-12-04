@@ -304,7 +304,7 @@ def test_kernel_opt_in_targets_existing_decoder(monkeypatch):
 def test_numeric_and_position_features_are_retained_and_trainable():
     online = model()
     online.embedding = MultiEmbedding(embeddings={"text": Embedding(vocab_size=16, hidden_dim=16)},
-        numeric_field_names=("reward",), num_frequencies=2, position_num_frequencies=2)
+        numeric_field_names=("reward",), numeric_encoding="fourier", position_encoding="fourier")
     tokens = token_batch_fixture(token_ids=np.array([2, 3]), numeric_values=np.array([0.25, 0.]),
         numeric_mask=np.array([True, False]), numeric_field_ids=np.array([0, -1]),
         numeric_field_names=("reward",), position_values=np.array([0., 0.5]),

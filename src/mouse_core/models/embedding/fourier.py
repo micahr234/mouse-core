@@ -1,65 +1,34 @@
-"""Fourier features for optional numeric additions."""
-
-from __future__ import annotations
-
-from typing import cast
-
+"""Width-derived Fourier features for bounded scalar inputs."""
 import torch
 from torch import nn
 
 
-def check_num_frequencies(num_frequencies: int | None) -> int | None:
-    """Return ``num_frequencies`` when it can build a Fourier bank."""
-    if num_frequencies is None:
-        return None
-    if isinstance(num_frequencies, bool) or not isinstance(num_frequencies, int):
-        raise TypeError(
-            f"num_frequencies must be an int, got {type(num_frequencies).__name__}"
-        )
-    if num_frequencies < 1:
-        raise ValueError(f"num_frequencies must be >= 1, got {num_frequencies}")
-    return num_frequencies
+def check_hidden_dim(hidden_dim):
+    if type(hidden_dim) is not int or hidden_dim < 1:
+        raise ValueError("hidden_dim must be a positive integer")
+    return hidden_dim
 
 
 class FourierFeatures(nn.Module):
-    """Map one scalar onto a ``hidden_dim`` vector.
+    """One sine/cosine pair per two hidden channels, then a learned projection.
 
-    Frequencies are ``pi * 2^k`` for ``k = 0 .. num_frequencies - 1``.
-    Sine and cosine of ``value * frequency`` go through a bias-free
-    linear map initialized with unit expected output RMS. ``Embedding``
-    rescales its weights to match the token table RMS at construction.
+    For K = ceil(hidden_dim / 2), phases are pi * (k / K) * (x + 1) / 2
+    for k = 1..K, where fixed tokenizer bounds map physical values to x in [-1, 1].
+    The highest phase reaches pi at the upper bound, regardless of model width.
+    More channels give denser frequencies, not a higher maximum frequency.
+    Initial expected output RMS is one for every input; the embedding container
+    scales it to its token table RMS. There is no forward normalization.
     """
-
-    def __init__(self, *, num_frequencies: int, hidden_dim: int) -> None:
+    def __init__(self, *, hidden_dim: int):
         super().__init__()
-        checked = check_num_frequencies(num_frequencies)
-        if checked is None:
-            raise TypeError("FourierFeatures requires num_frequencies=")
-        if isinstance(hidden_dim, bool) or not isinstance(hidden_dim, int):
-            raise TypeError(
-                f"hidden_dim must be an int, got {type(hidden_dim).__name__}"
-            )
-        if hidden_dim < 1:
-            raise ValueError(f"hidden_dim must be >= 1, got {hidden_dim}")
-        bands = torch.pi * torch.pow(
-            torch.tensor(2.0),
-            torch.arange(checked, dtype=torch.float32),
-        )
-        self.num_frequencies = checked
-        self.register_buffer("bands", bands, persistent=False)
-        self.proj = nn.Linear(2 * checked, hidden_dim, bias=False, dtype=torch.float32)
-        # Each sine/cosine pair contributes 1 to the squared feature norm.
-        nn.init.normal_(self.proj.weight, std=checked ** -0.5)
+        self.num_bands = (check_hidden_dim(hidden_dim) + 1) // 2
+        self.register_buffer("bands", torch.pi * torch.arange(1, self.num_bands + 1, dtype=torch.float64) / self.num_bands, persistent=False)
+        self.proj = nn.Linear(2 * self.num_bands, hidden_dim, bias=False, dtype=torch.float32)
+        nn.init.normal_(self.proj.weight, std=self.num_bands ** -0.5)
 
-    def forward(self, values: torch.Tensor) -> torch.Tensor:
+    def forward(self, values):
         if values.ndim != 1:
-            raise ValueError(
-                "FourierFeatures expected a 1-D values tensor, "
-                f"got {tuple(values.shape)}"
-            )
-        weight = self.proj.weight
-        scaled = values if values.dtype == torch.float64 else values.to(dtype=weight.dtype)
-        bands = cast(torch.Tensor, self.bands).to(dtype=scaled.dtype)
-        angles = scaled.unsqueeze(-1) * bands
+            raise ValueError("FourierFeatures expected a 1-D values tensor")
+        angles = ((values.to(torch.float64) + 1) / 2).unsqueeze(-1) * self.bands
         features = torch.cat((angles.sin(), angles.cos()), dim=-1)
-        return self.proj(features.to(dtype=weight.dtype))
+        return self.proj(features.to(self.proj.weight.dtype))

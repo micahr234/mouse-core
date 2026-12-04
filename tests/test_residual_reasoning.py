@@ -205,7 +205,7 @@ def test_real_transformer_backward_reaches_all_residual_updates():
 def test_context_numeric_and_position_features_receive_gradients():
     online = model()
     online.embedding = MultiEmbedding(embeddings={'text': Embedding(vocab_size=16, hidden_dim=8)},
-                                     numeric_field_names=('reward',), num_frequencies=2, position_num_frequencies=2)
+                                     numeric_field_names=('reward',), numeric_encoding="fourier", position_encoding="fourier")
     tokens = batch(((2, 9),))
     tokens.set_non_tensor('numeric_field_names', ('reward',))
     tokens['numeric_mask'][0] = True

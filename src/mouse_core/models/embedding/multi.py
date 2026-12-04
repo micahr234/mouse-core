@@ -20,8 +20,8 @@ class MultiEmbedding(nn.Module):
     """
 
     def __init__(self, *, embeddings: Mapping[str, Embedding],
-                 numeric_field_names: Sequence[str] = (), num_frequencies: int | None = None,
-                 position_num_frequencies: int | None = None) -> None:
+                 numeric_field_names: Sequence[str] = (), numeric_encoding: str = "fourier",
+                 position_encoding: str | None = None) -> None:
         super().__init__()
         if not embeddings or any(not isinstance(name, str) or not name or '.' in name for name in embeddings):
             raise ValueError("embeddings must map nonempty names without dots to Embedding modules")
@@ -39,7 +39,7 @@ class MultiEmbedding(nn.Module):
         self.hidden_dim = embeddings[self.tokenizer_names[0]].hidden_dim
         self.features = FeatureAdditions(
             hidden_dim=self.hidden_dim, numeric_field_names=numeric_field_names,
-            num_frequencies=num_frequencies, position_num_frequencies=position_num_frequencies,
+            numeric_encoding=numeric_encoding, position_encoding=position_encoding,
         )
         tables = [module.embed_tokens.weight.detach() for module in embeddings.values()]
         rms = torch.sqrt(torch.stack([table.square().sum() for table in tables]).sum() / sum(table.numel() for table in tables))

@@ -122,7 +122,7 @@ def test_loading_requires_a_model_and_preserves_its_runtime(tmp_path) -> None:
 
 
 def test_num_frequencies_roundtrip(tmp_path) -> None:
-    embedding = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=("sensor.value",), num_frequencies=3)
+    embedding = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=("sensor.value",), numeric_encoding="fourier")
     hidden_dim = 8
     backbone = Backbone(architecture='qwen3', dtype=torch.float32, hidden_dim=hidden_dim, num_layers=1, num_heads=2)
     assert embedding.features.numeric[0] is not None
@@ -133,7 +133,7 @@ def test_num_frequencies_roundtrip(tmp_path) -> None:
     save_model(model=model, path=tmp_path)
     loaded_model = load_model(model=fresh_model(model), repo_id_or_path=tmp_path)
     loaded = loaded_model.embedding
-    assert loaded_model.embedding.features.num_frequencies == 3
+    assert loaded_model.embedding.features.numeric_encoding == "fourier"
     assert loaded.features.numeric[0] is not None
     assert model.embedding.features.numeric[0] is not None
     assert torch.equal(loaded.features.numeric[0].get_parameter("proj.weight"), model.embedding.features.numeric[0].get_parameter("proj.weight"))
@@ -141,7 +141,7 @@ def test_num_frequencies_roundtrip(tmp_path) -> None:
 
 
 def test_fourier_stays_trainable_when_lora_freezes_the_stack() -> None:
-    embedding = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=("sensor.value",), num_frequencies=2)
+    embedding = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=("sensor.value",), numeric_encoding="fourier")
     backbone = Backbone(architecture='qwen3', dtype=torch.float32, hidden_dim=8, num_layers=1, num_heads=2, lora=LoRAConfig(rank=2))
     assert embedding.features.numeric[0] is not None
     assert embedding.features.numeric[0].get_parameter("proj.weight").requires_grad
@@ -149,7 +149,7 @@ def test_fourier_stays_trainable_when_lora_freezes_the_stack() -> None:
 
 
 def test_identity_num_frequencies_roundtrip(tmp_path) -> None:
-    embedding = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=("sensor.value",), num_frequencies=4)
+    embedding = Embedding(hidden_dim=8, vocab_size=32, numeric_field_names=("sensor.value",), numeric_encoding="fourier")
     backbone = IdentityBackbone(hidden_dim=8)
     assert embedding.features.numeric[0] is not None
     with torch.no_grad():
@@ -159,7 +159,7 @@ def test_identity_num_frequencies_roundtrip(tmp_path) -> None:
     save_model(model=model, path=tmp_path)
     loaded_model = load_model(model=fresh_model(model), repo_id_or_path=tmp_path)
     loaded = loaded_model.embedding
-    assert loaded_model.embedding.features.num_frequencies == 4
+    assert loaded_model.embedding.features.numeric_encoding == "fourier"
     assert loaded.features.numeric[0] is not None
     assert model.embedding.features.numeric[0] is not None
     assert torch.equal(loaded.features.numeric[0].get_parameter("proj.weight"), model.embedding.features.numeric[0].get_parameter("proj.weight"))
@@ -237,7 +237,8 @@ def test_model_card_requires_the_application_implementation(tmp_path) -> None:
 
 def _lora_model(dtype: torch.dtype) -> Model:
     hidden_dim = 8
-    backbone = Backbone(architecture='qwen3', dtype=dtype, hidden_dim=hidden_dim, num_layers=1, num_heads=2, lora=LoRAConfig(rank=2))
+    # CUDA FlexAttention needs at least 16 channels per attention head.
+    backbone = Backbone(architecture='qwen3', dtype=dtype, hidden_dim=hidden_dim, num_layers=1, num_heads=2, head_dim=16, lora=LoRAConfig(rank=2))
     heads = MLP(in_features=hidden_dim, out_features=4, hidden_dim=hidden_dim, num_layers=1, propagate_gradient=1.0, rms_norm_eps=1e-6)
     return simple_model(backbone=backbone, heads={'action_value': heads}, reasoner=None).eval()
 

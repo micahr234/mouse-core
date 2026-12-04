@@ -3,8 +3,9 @@ from collections.abc import Sequence
 from typing import cast
 import torch
 from torch import nn
-from .fourier import FourierFeatures, check_num_frequencies
-from .position import PositionFeatures, validate_position_tensors
+from .fourier import FourierFeatures
+from .linear import LinearFeatures
+from .position import validate_position_tensors
 
 
 
@@ -38,29 +39,28 @@ class FeatureAdditions(nn.Module):
     one separate projection, including across named token embedding tables.
     """
     def __init__(self, *, hidden_dim: int, numeric_field_names: Sequence[str] = (),
-                 num_frequencies: int | None = None, position_num_frequencies: int | None = None):
+                 numeric_encoding: str = "fourier", position_encoding: str | None = None):
         super().__init__()
         self.numeric_field_names = tuple(numeric_field_names)
         if (any(not isinstance(name, str) or not name for name in self.numeric_field_names)
                 or len(set(self.numeric_field_names)) != len(self.numeric_field_names)):
             raise ValueError("numeric_field_names must contain unique nonempty identities")
-        self.num_frequencies = check_num_frequencies(num_frequencies)
-        self.position_num_frequencies = check_num_frequencies(position_num_frequencies)
-        if self.numeric_field_names and self.num_frequencies is None:
-            raise ValueError("Numeric input fields require num_frequencies")
-        self.numeric = nn.ModuleList()
-        if self.num_frequencies is not None:
-            self.numeric.extend(
-                FourierFeatures(num_frequencies=self.num_frequencies, hidden_dim=hidden_dim)
-                for _ in self.numeric_field_names
-            )
-        self.position = (None if self.position_num_frequencies is None else
-                        PositionFeatures(num_frequencies=self.position_num_frequencies, hidden_dim=hidden_dim))
+        encoders = {"fourier": FourierFeatures, "linear": LinearFeatures}
+        if numeric_encoding not in encoders:
+            raise ValueError("numeric_encoding must be fourier or linear")
+        if position_encoding is not None and position_encoding not in encoders:
+            raise ValueError("position_encoding must be None, fourier or linear")
+        self.numeric_encoding = numeric_encoding
+        self.position_encoding = position_encoding
+        self.numeric = nn.ModuleList(encoders[numeric_encoding](hidden_dim=hidden_dim)
+                                     for _ in self.numeric_field_names)
+        self.position = (None if position_encoding is None else
+                         encoders[position_encoding](hidden_dim=hidden_dim))
 
     def scale_initial_weights(self, rms):
         with torch.no_grad():
             for module in self.numeric:
-                cast(FourierFeatures, module).proj.weight.mul_(rms)
+                cast(FourierFeatures | LinearFeatures, module).proj.weight.mul_(rms)
             if self.position is not None:
                 self.position.proj.weight.mul_(rms)
 
@@ -98,6 +98,7 @@ class FeatureAdditions(nn.Module):
         if (embedding_numeric_values is None) != (embedding_numeric_ids is None):
             raise ValueError("Numeric embedding additions require values and encoder IDs together")
         if embedding_numeric_values is not None:
+            assert embedding_numeric_ids is not None
             values, ids = embedding_numeric_values, embedding_numeric_ids
             if (values.ndim != 2 or values.shape != ids.shape or len(values) != len(tokens)
                     or ids.dtype != torch.long or values.device != tokens.device or ids.device != tokens.device
@@ -116,6 +117,6 @@ class FeatureAdditions(nn.Module):
         validate_position_tensors(tokens, position_values, position_mask)
         if position_values is not None and position_mask is not None and bool(position_mask.any()):
             if self.position is None:
-                raise RuntimeError("Position values require position_num_frequencies on the embedding")
+                raise RuntimeError("Position values require position_encoding on the embedding")
             embeddings[position_mask] = embeddings[position_mask] + self.position(position_values[position_mask])
         return embeddings

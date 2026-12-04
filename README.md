@@ -1105,7 +1105,7 @@ identity_embedding = Embedding(
 embedding = MultiEmbedding(
     embeddings={"text": text_embedding, "identity": identity_embedding},
     numeric_field_names=tokenizer.numeric_field_names,
-    num_frequencies=16,
+    numeric_encoding="fourier",
 )
 ```
 
@@ -1347,8 +1347,8 @@ negative values are valid. `numeric_index` selects a vector element independentl
 of the content's `input_index`. Bounds are scaling ranges, not validity limits.
 
 Configure `Embedding` or `MultiEmbedding` with
-`numeric_field_names=tokenizer.numeric_field_names`, `num_frequencies=16`, and
-`position_num_frequencies=16`. For `MultiEmbedding`, these belong on the container,
+`numeric_field_names=tokenizer.numeric_field_names`, `numeric_encoding="fourier"`, and
+`position_encoding="fourier"`. For `MultiEmbedding`, these belong on the container,
 while its named `Embedding` tables contain only token lookups. Forward the
 `numeric_values`, `numeric_mask`, `numeric_field_ids`, `position_values`, and
 `position_mask` tensors, plus `tokens.numeric_field_names`. Packing, streaming,
@@ -1673,3 +1673,13 @@ order; additions do not reorder or merge measurements. Existing datasets and sav
 tokenizers using the previous event format must be regenerated.
 
 See [the existing time-embedding notebook](examples/22_train_offline_dqn_time.ipynb) for shared numeric additions, a multi-token probe, training, and checkpoint saving.
+
+Numeric encoders select `numeric_encoding="fourier"` or `"linear"`. Fourier bank size
+is derived from the hidden width (one sine/cosine pair per two channels); it is
+not configurable. Both use fixed tokenizer bounds and learned projections.
+Linear features are affine in the bounded scalar, initialized to unit expected
+RMS over uniform values in [-1, 1], then scaled to the token table RMS.
+
+Fourier phases are `pi * (k/K) * (x+1)/2` for `k=1..K`, where `x` is the
+fixed-bound scalar in `[-1,1]` and `K=ceil(hidden_dim/2)`. The upper bound
+sets the highest phase to `pi`; width increases frequency density, not bandwidth.

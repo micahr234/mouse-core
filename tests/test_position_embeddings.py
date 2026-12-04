@@ -127,8 +127,8 @@ def test_omitted_provider_matches_arbitrary_events():
 
 
 def test_separate_numeric_fields_share_only_the_position_and_both_learn():
-    model = Embedding(vocab_size=6, hidden_dim=8, num_frequencies=3,
-                      numeric_field_names=('position', 'angle'), position_num_frequencies=4)
+    model = Embedding(vocab_size=6, hidden_dim=8, numeric_encoding="fourier",
+                      numeric_field_names=('position', 'angle'), position_encoding="fourier")
     ids = torch.tensor([1, 1, 1, 1])
     values = torch.tensor([.5, .5, .5, 0.])
     mask = torch.tensor([True, True, True, False])
@@ -169,7 +169,7 @@ def test_numeric_identity_reused_across_events_and_vector_elements():
 
 def test_one_position_projection_shared_across_named_token_tables():
     model = MultiEmbedding(embeddings={name: Embedding(vocab_size=5, hidden_dim=8) for name in ('a', 'b')},
-                           position_num_frequencies=2)
+                           position_encoding="fourier")
     assert all(isinstance(table, Embedding) and table.features.position is None for table in model.embeddings.values())
     ids = torch.tensor([1, 1]); routes = torch.tensor([0, 1]); values = torch.tensor([.2, .2], dtype=torch.float64)
     plain = model(ids, tokenizer_ids=routes, tokenizer_names=('a', 'b'))
@@ -250,8 +250,8 @@ def test_numeric_and_position_additions_cover_every_emitted_token(kind, tmp_path
     assert packed['numeric_values'].tolist() == [.5] * count
     assert packed['position_values'].tolist() == [.5] * count
     assert packed['numeric_field_ids'].tolist() == [0] * count
-    model = Embedding(vocab_size=6, hidden_dim=8, num_frequencies=2,
-                      numeric_field_names=tok.numeric_field_names, position_num_frequencies=3)
+    model = Embedding(vocab_size=6, hidden_dim=8, numeric_encoding="fourier",
+                      numeric_field_names=tok.numeric_field_names, position_encoding="fourier")
     tensors = packed
     kwargs = {key: tensors[key] for key in ('numeric_values', 'numeric_mask', 'numeric_field_ids',
                                            'position_values', 'position_mask')}
@@ -311,7 +311,7 @@ def test_time_notebook_broadcast_additions_and_gradients(tmp_path):
     event = {**namespace['probe'], 'step_index': 0}
     packed, _ = tok.pack_rows(rows=[[event]])
     model = MultiEmbedding(embeddings={'text': Embedding(vocab_size=len(backend), hidden_dim=8)},
-                           numeric_field_names=tok.numeric_field_names, num_frequencies=4)
+                           numeric_field_names=tok.numeric_field_names, numeric_encoding="fourier")
     names = ('token_ids', 'tokenizer_ids', 'tokenizer_names', 'numeric_values', 'numeric_mask',
              'numeric_field_ids', 'numeric_field_names', 'embedding_token_ids',
              'embedding_tokenizer_ids', 'embedding_numeric_values', 'embedding_numeric_ids', 'embedding_scales')

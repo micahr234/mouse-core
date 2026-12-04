@@ -69,7 +69,7 @@ def _example(path, **overrides):
                     namespace[target.id] = value
     namespace.update(
         PRETRAINED="local-test", TOKENIZER_SOURCES={"text": "local-test"}, MAX_ACTIONS=3, HIDDEN_DIM=8, BACKBONE_LAYERS=1,
-        BACKBONE_HEADS=2, NUM_FREQUENCIES=2, NUM_THOUGHTS=2,
+        BACKBONE_HEADS=2, NUM_THOUGHTS=2,
         vocabulary={str(i): i for i in range(32)},
         text_tokenizer=list(range(32)),
         action_vectors=torch.tensor([[-2.], [0.], [2.]]),
@@ -81,8 +81,8 @@ def _example(path, **overrides):
     def embedding_factory(**kwargs):
         construction.append(("embedding", kwargs))
         return Embedding(hidden_dim=8, vocab_size=32,
-                         num_frequencies=kwargs.get("num_frequencies"),
-                         position_num_frequencies=kwargs.get("position_num_frequencies"))
+                         numeric_encoding=kwargs.get("numeric_encoding", "fourier"),
+                         position_encoding=kwargs.get("position_encoding"))
 
     def backbone_factory(**kwargs):
         construction.append(("backbone", kwargs))
@@ -307,7 +307,7 @@ def test_embedding_requires_prepared_inputs_on_the_model_device():
 
 
 def test_embedding_and_backbone_are_independently_constructed():
-    embedding = Embedding(hidden_dim=8, vocab_size=32, num_frequencies=2, numeric_field_names=("sensor.value",))
+    embedding = Embedding(hidden_dim=8, vocab_size=32, numeric_encoding="fourier", numeric_field_names=("sensor.value",))
     backbone = Backbone(architecture="qwen3", hidden_dim=8, num_layers=1,
                         num_heads=2,
                         dtype=torch.float32)
@@ -466,12 +466,11 @@ def test_grpo_behavior_probability_uses_the_complete_training_prefix():
     assert log_prob == pytest.approx(float(expected))
 
 
-def test_cartpole_encoder_uses_configured_fourier_features_for_observations():
-    notebook, ns = _example(EXAMPLES / '18_train_offline_cartpole_dqn.ipynb',
-                            NUM_FREQUENCIES=3)
+@pytest.mark.parametrize("mode", ["fourier", "linear"])
+def test_cartpole_encoder_uses_selected_numeric_encoding(mode):
+    notebook, ns = _example(EXAMPLES / '18_train_offline_cartpole_dqn.ipynb', NUMERIC_ENCODING=mode)
     encoder = ns['encoder'].eval()
-    assert encoder.embedding.features.num_frequencies == 3
-    assert encoder.embedding.features.num_frequencies is not None
+    assert encoder.embedding.features.numeric_encoding == mode
 
     # Keep the actual notebook's numeric observation fields and scaling bounds.
     definition = next(node.value for cell in notebook['cells'] if cell['cell_type'] == 'code'
@@ -500,7 +499,7 @@ def test_cartpole_encoder_uses_configured_fourier_features_for_observations():
     tokenizer = Tokenizer(tokenizers={"text": FieldTokenizer()}, input_fields=input_fields,
                           objective_fields=[])
     encoder.embedding = MultiEmbedding(embeddings={"text": Embedding(hidden_dim=8, vocab_size=32)},
-        numeric_field_names=tokenizer.numeric_field_names, num_frequencies=3)
+        numeric_field_names=tokenizer.numeric_field_names, numeric_encoding=mode)
     first, first_objective_data = tokenizer.pack_rows(rows=[measurement_events(payloads) for payloads in [[{'cart_position': 0., 'pole_angle': 0.}]]])
     second, second_objective_data = tokenizer.pack_rows(rows=[measurement_events(payloads) for payloads in [[{'cart_position': 0.5, 'pole_angle': 0.1}]]])
     np.testing.assert_array_equal(first['token_ids'], second['token_ids'])
@@ -562,7 +561,7 @@ def test_pendulum_notebook_logs_only_position_and_keeps_independent_episodes(mon
         assert 'velocity' not in namespace['vocabulary']
         log = namespace['event_log']
         outputs = [json.loads(event['payload']) for event in namespace['store'][:]
-                   if event['descriptors']['role'] == 'observation']
+                   if json.loads(event['descriptors'])['role'] == 'observation']
         episode_steps = gym.spec('Pendulum-v1').max_episode_steps
         assert episode_steps is not None
         assert len(outputs) == len(physical_observations) == 2 * (episode_steps + 1)
@@ -576,8 +575,9 @@ def test_pendulum_notebook_logs_only_position_and_keeps_independent_episodes(mon
         assert [payload['episode_index'] for payload in starts] == [0, 1]
         assert all('step_index' in event and 'episode_index' not in event['payload'] for event in log)
         decisions = list(environment_decisions(log.to_dataset()))
-        for row, encoded in zip(decisions, namespace['tokenizer'].encode(log), strict=True):
-            assert encoded.numeric_mask.sum() == (2 + int('torque' in row) + int('reward' in row))
+        packed, _ = namespace['tokenizer'].pack_rows(rows=[log.events])
+        assert int(packed['numeric_mask'].sum()) == sum(
+            2 + int('torque' in row) + int('reward' in row) for row in decisions)
         assert list(environment_decisions(namespace['store'].to_dataset())) == decisions
     finally:
         if 'env' in namespace:

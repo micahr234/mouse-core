@@ -38,3 +38,25 @@ class ScaledLinear(nn.Linear):
             self.weight.mul_(sc)
             if self.bias is not None:
                 self.bias.mul_(sc)
+
+
+class LinearFeatures(nn.Module):
+    """Affine scalar embedding with the same initial scale as the Fourier bank.
+
+    Values use the tokenizer's fixed physical bounds, mapped to [-1, 1].
+    A constant basis channel keeps zero meaningful. With weights of variance
+    1/2 and basis [sqrt(3)*x, 1], expected RMS is one over uniform [-1, 1].
+    It varies from sqrt(1/2) at zero to sqrt(2) at either bound; this is not
+    per-token normalization. The container applies its table RMS at init.
+    """
+    def __init__(self, *, hidden_dim: int):
+        super().__init__()
+        from .fourier import check_hidden_dim
+        self.proj = nn.Linear(2, check_hidden_dim(hidden_dim), bias=False, dtype=torch.float32)
+        nn.init.normal_(self.proj.weight, std=2 ** -0.5)
+
+    def forward(self, values):
+        if values.ndim != 1:
+            raise ValueError("LinearFeatures expected a 1-D values tensor")
+        values = values.to(self.proj.weight.dtype)
+        return self.proj(torch.stack((3 ** .5 * values, torch.ones_like(values)), dim=-1))

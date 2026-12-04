@@ -397,7 +397,7 @@ def test_replay_loader_training_and_cached_inference(tmp_path):
     model = simple_model(backbone=Backbone(architecture='qwen3', hidden_dim=8, num_layers=1, num_heads=2,
                                           dtype=torch.float32),
                          heads={'q': torch.nn.Linear(8, 2)}, reasoner=None,
-                         embedding=Embedding(hidden_dim=8, vocab_size=32, num_frequencies=2, numeric_field_names=tok.numeric_field_names))
+                         embedding=Embedding(hidden_dim=8, vocab_size=32, numeric_encoding="fourier", numeric_field_names=tok.numeric_field_names))
     inputs, data = loader.next_batch()
     group = data["sequence_ids"]
     data = {key: cast(torch.Tensor, value).to(torch.get_default_device()) for key, value in data.items()}

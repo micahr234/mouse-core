@@ -56,7 +56,7 @@ def test_embedding_loads_only_the_table_without_allocating_a_decoder(tmp_path, m
         return load_state_dict(path, *args, **kwargs)
 
     monkeypatch.setattr(modeling_utils, "load_state_dict", load_shard)
-    embedding = Embedding(pretrained=tmp_path, numeric_field_names=("sensor.value",), num_frequencies=2,
+    embedding = Embedding(pretrained=tmp_path, numeric_field_names=("sensor.value",), numeric_encoding="fourier",
                           hub_kwargs={"local_files_only": True})
     assert inspected == [True]
     assert len(loaded_files) == 1
@@ -88,14 +88,14 @@ def test_embedding_supports_local_pytorch_weights_and_checks_dimensions(tmp_path
         Embedding(pretrained=tmp_path, vocab_size=7)
 
 
-@pytest.mark.parametrize("hidden_dim,num_frequencies", [(128, 1), (128, 16), (512, 16)])
+@pytest.mark.parametrize("hidden_dim", [128, 256, 512])
 @pytest.mark.parametrize("pretrained_scale", [None, 0.02, 0.2])
-def test_fourier_initial_norm_matches_token_table(monkeypatch, hidden_dim, num_frequencies, pretrained_scale):
+def test_fourier_initial_norm_matches_token_table(monkeypatch, hidden_dim, pretrained_scale):
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(0)
         if pretrained_scale is None:
             embedding = Embedding(vocab_size=64, hidden_dim=hidden_dim,
-                                  numeric_field_names=("sensor.value",), num_frequencies=num_frequencies)
+                                  numeric_field_names=("sensor.value",), numeric_encoding="fourier")
         else:
             table = torch.nn.Embedding(64, hidden_dim)
             with torch.no_grad():
@@ -105,7 +105,7 @@ def test_fourier_initial_norm_matches_token_table(monkeypatch, hidden_dim, num_f
                 "mouse_core.models.embedding.token.load_token_table",
                 lambda pretrained, hub_kwargs: table,
             )
-            embedding = Embedding(pretrained="test-table", numeric_field_names=("sensor.value",), num_frequencies=num_frequencies)
+            embedding = Embedding(pretrained="test-table", numeric_field_names=("sensor.value",), numeric_encoding="fourier")
     assert embedding.features.numeric[0] is not None
     values = torch.linspace(-0.95, 0.95, 257)
     with torch.no_grad():
@@ -117,7 +117,7 @@ def test_fourier_initial_norm_matches_token_table(monkeypatch, hidden_dim, num_f
 
 
 def test_embedding_trainability_is_independent_of_backbone_lora():
-    embedding = Embedding(hidden_dim=8, vocab_size=16, numeric_field_names=("sensor.value",), num_frequencies=2)
+    embedding = Embedding(hidden_dim=8, vocab_size=16, numeric_field_names=("sensor.value",), numeric_encoding="fourier")
     backbone = Backbone(architecture="qwen3", hidden_dim=8, num_layers=1,
                         num_heads=2,
                         dtype=torch.bfloat16, lora=LoRAConfig(rank=2))
@@ -132,8 +132,8 @@ def test_embedding_trainability_is_independent_of_backbone_lora():
 def test_new_table_rms_and_fourier_scale_are_initialization_only(init_rms):
     torch.manual_seed(42)
     embedding = Embedding(vocab_size=128, hidden_dim=256, init_rms=init_rms,
-                          numeric_field_names=("value",), num_frequencies=16,
-                          position_num_frequencies=16)
+                          numeric_field_names=("value",), numeric_encoding="fourier",
+                          position_encoding="fourier")
     rms = lambda x: x.detach().square().mean().sqrt().item()
     assert rms(embedding.embed_tokens.weight) == pytest.approx(init_rms, rel=0.03)
     values = torch.linspace(-0.99, 0.99, 257)
@@ -167,7 +167,7 @@ def test_initial_rms_does_not_rescale_pretrained_tables(monkeypatch):
     reference_rms = original.square().mean().sqrt().item()
     fresh = Embedding(vocab_size=32, hidden_dim=256, init_rms=reference_rms)
     combined = MultiEmbedding(embeddings={"text": reference, "identity": fresh},
-                              numeric_field_names=("value",), num_frequencies=16)
+                              numeric_field_names=("value",), numeric_encoding="fourier")
     torch.testing.assert_close(reference.embed_tokens.weight, original, rtol=0, atol=0)
     assert fresh.embed_tokens.weight.square().mean().sqrt().item() == pytest.approx(reference_rms, rel=0.05)
     numeric = combined.features.numeric[0](torch.linspace(-0.99, 0.99, 257))

@@ -23,10 +23,10 @@ class Embedding(nn.Module):
     ``vocab_size=`` and ``hidden_dim=``. ``init_rms=`` sets the expected RMS of
     a new zero-mean Gaussian table (default 1.0); it is initialization only,
     not forward normalization. It cannot be supplied with pretrained weights.
-    ``num_frequencies=`` adds trainable
-    numeric Fourier features with one learned projection per numeric input field.
+    ``numeric_encoding="fourier"`` (or ``"linear"``) adds trainable
+    numeric features with one learned projection per numeric input field.
     Supply numeric_field_names from the tokenizer. Initial weights match the token table RMS.
-    ``position_num_frequencies=`` enables a separate trainable projection of scalar
+    ``position_encoding="fourier"`` (or ``"linear"``) enables a separate trainable projection of scalar
     context, added wherever ``position_mask`` is true. Missing values add nothing;
     zero and negative values are valid. It is independent of the numeric projection.
     All embedding parameters are float32.
@@ -37,7 +37,7 @@ class Embedding(nn.Module):
         self, *, pretrained: str | Path | None = None,
         vocab_size: int | None = None, hidden_dim: int | None = None,
         init_rms: float | None = None,
-        num_frequencies: int | None = None, position_num_frequencies: int | None = None,
+        numeric_encoding: str = "fourier", position_encoding: str | None = None,
         numeric_field_names: Sequence[str] = (),
         hub_kwargs: dict[str, Any] | None = None,
     ) -> None:
@@ -68,7 +68,7 @@ class Embedding(nn.Module):
         self.vocab_size = table.num_embeddings
         self.features = FeatureAdditions(
             hidden_dim=self.hidden_dim, numeric_field_names=numeric_field_names,
-            num_frequencies=num_frequencies, position_num_frequencies=position_num_frequencies,
+            numeric_encoding=numeric_encoding, position_encoding=position_encoding,
         )
         rms = (torch.linalg.vector_norm(table.weight.detach()) / table.weight.numel() ** 0.5)
         self.features.scale_initial_weights(rms)
@@ -118,6 +118,7 @@ class Embedding(nn.Module):
         if (embedding_token_ids is None) != (embedding_tokenizer_ids is None):
             raise ValueError("Embedding token IDs and tokenizer routes must be supplied together")
         if embedding_token_ids is not None:
+            assert embedding_tokenizer_ids is not None
             if (embedding_token_ids.ndim != 2
                     or embedding_token_ids.shape != embedding_tokenizer_ids.shape
                     or embedding_token_ids.shape[0] != token_ids.numel()
