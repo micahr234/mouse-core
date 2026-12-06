@@ -607,7 +607,11 @@ Reset frames have no executed action (a fixed-width table may use null).
 
 `record_environment_output(log, payload=result, protocol=protocol, **indices)`
 splits an observed result into observation, reward, optional next-action request,
-and lifecycle rows. The caller supplies the protocol's explicit flag names.
+and lifecycle rows, returning independent snapshots of those rows. Use
+`append_environment_output(...)` with the same arguments when the caller only
+needs to record the result; it avoids creating unused returned copies. Both
+writers produce identical stored events and own their inputs. The caller supplies
+the protocol's explicit flag names.
 The FrozenLake collectors omit zero rewards and false flags. Oracle `_q_star`
 values are recorded only when supplied and an action is requested. PPO and GRPO
 record `_old_log_prob` as behavior metadata. Stored data and tokenizers using the
@@ -639,6 +643,8 @@ not need a return value. It owns a snapshot and caches the payload's JSON once.
 `validate_latest_environment_step(log)` checks the latest completed step without
 building a decoded view; `latest_environment_packet(log)` returns its source JSON
 packet, while `latest_environment_decision(log)` returns the decoded observation.
+Latest-step readers reuse already-normalized owned records without serializing
+them again; protocol validation still checks ordering, requests, and endings.
 
 Before storing a completed episode, call
 `validate_environment_events(log, require_complete=True)`, then

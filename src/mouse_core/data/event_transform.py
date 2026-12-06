@@ -92,30 +92,41 @@ def _headers(event):
     return indices
 
 
-def record_environment_output(log, *, payload, descriptors=None, protocol=_DEFAULT_PROTOCOL, **indices):
-    """Record a Gym result as observation, reward, request, and lifecycle rows.
-
-    This writer accepts result fields, not a serialized event or a legacy log.
-    Inner episode endings are observable task state; outer endings belong to
-    lifecycle. The returned rows are exactly the snapshots appended to the log.
-    """
+def _environment_output_records(*, payload, descriptors, protocol, indices):
+    """Split one result into the ordered records shared by both writers."""
     descriptors = _descriptors({} if descriptors is None else descriptors)
     observation = {k: v for k, v in payload.items()
                    if k not in {"reward", "action_requested", protocol.terminated, protocol.truncated}
                    and not (k in _INNER_ENDINGS and "reward" in payload)}
-    rows = [log.event(descriptors={**descriptors, "role": "observation"}, payload=observation, **indices)]
+    yield dict(descriptors={**descriptors, "role": "observation"}, payload=observation, **indices)
     if "reward" in payload:
-        rows.append(log.event(descriptors={**descriptors, "role": "reward"}, payload={"reward": payload["reward"]}, **indices))
+        yield dict(descriptors={**descriptors, "role": "reward"}, payload={"reward": payload["reward"]}, **indices)
     trailing = {k: v for k, v in payload.items() if k in _INNER_ENDINGS}
     if "reward" in payload and trailing:
-        rows.append(log.event(descriptors={**descriptors, "role": "observation"}, payload=trailing, **indices))
+        yield dict(descriptors={**descriptors, "role": "observation"}, payload=trailing, **indices)
     if "action_requested" in payload:
-        rows.append(log.event(descriptors={**descriptors, "role": "request"},
-                              payload={"action_requested": payload["action_requested"]}, **indices))
+        yield dict(descriptors={**descriptors, "role": "request"},
+                   payload={"action_requested": payload["action_requested"]}, **indices)
     ending = {name: payload[name] for name in (protocol.terminated, protocol.truncated) if name in payload}
     if ending:
-        rows.append(log.event(descriptors={**descriptors, "role": "lifecycle"}, payload=ending, **indices))
-    return rows
+        yield dict(descriptors={**descriptors, "role": "lifecycle"}, payload=ending, **indices)
+
+
+def append_environment_output(log, *, payload, descriptors=None, protocol=_DEFAULT_PROTOCOL, **indices):
+    """Append owned Gym-result records without creating returned event copies."""
+    for record in _environment_output_records(payload=payload, descriptors=descriptors,
+                                               protocol=protocol, indices=indices):
+        log.append(**record)
+
+
+def record_environment_output(log, *, payload, descriptors=None, protocol=_DEFAULT_PROTOCOL, **indices):
+    """Append Gym-result records and return independent snapshots of those rows.
+
+    Inner episode endings are observable task state; outer endings belong to
+    lifecycle. Use append_environment_output when no returned rows are needed.
+    """
+    return [log.event(**record) for record in _environment_output_records(
+        payload=payload, descriptors=descriptors, protocol=protocol, indices=indices)]
 
 
 def _packet_json(packet, *, payload_json=None):
@@ -133,10 +144,11 @@ def _packet_json(packet, *, payload_json=None):
     )
 
 
-def _step_packets(events, *, protocol=_DEFAULT_PROTOCOL):
-    """Group explicit steps; unindexed streams delimit steps by their outputs."""
-    normalized = isinstance(events, EventLog)
-    sources = (record[0] for record in events._records) if normalized else events
+def _step_packets(events, *, protocol=_DEFAULT_PROTOCOL, normalized=False):
+    """Group explicit steps; reuse normalization only for internally owned records."""
+    owned = isinstance(events, EventLog)
+    normalized = normalized or owned
+    sources = (record[0] for record in events._records) if owned else events
     packet, headers, has_observation = [], None, False
     for source in sources:
         event = _record(source, encoded_payload=not normalized, normalized=normalized)
@@ -293,7 +305,8 @@ def _latest_environment_step(log, *, protocol=_DEFAULT_PROTOCOL):
             markers.append(marker)
         reverse.append(event)
     if reverse:
-        packets = list(_step_packets(reversed(reverse), protocol=protocol))
+        # Each tail record was normalized above, including records from raw streams.
+        packets = list(_step_packets(reversed(reverse), protocol=protocol, normalized=True))
         previous = None
         if len(packets) > 1:
             # The preceding packet may be mid-episode. Validate its fields while

@@ -1,7 +1,7 @@
 from mouse_core.data.vocabulary import VocabularyTokenizer
 from mouse_core.data.token_batch import decision_positions, align_decision_objectives
 from mouse_core.data.event_transform import (
-    EnvironmentProtocol, EventTransform, environment_decisions, record_environment_output,
+    EnvironmentProtocol, EventTransform, environment_decisions, record_environment_output, append_environment_output,
     latest_environment_decision, latest_environment_packet,
     validate_environment_events, validate_latest_environment_step,
 )
@@ -47,7 +47,7 @@ __all__ = [
     "EmbeddingComponentSpec",
     "Tokenizer",
     "EventTokenStream",
-    "EnvironmentProtocol", "record_environment_output",
+    "EnvironmentProtocol", "record_environment_output", "append_environment_output",
     "EventTransform",
     "environment_decisions",
     "latest_environment_decision",

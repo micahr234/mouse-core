@@ -201,3 +201,62 @@ def test_concurrent_appends_return_their_own_snapshot_and_preserve_encodings():
     assert {(event['payload']['worker'], tuple(event['payload']['values'])) for event in events} == {
         (worker, (index, index + 1)) for worker in range(4) for index in range(100)
     }
+
+
+@pytest.mark.parametrize('payload', [
+    {'observation': [1., 2.], 'action_requested': True},
+    {'observation': [1., 2.], 'reward': 0., 'action_requested': False},
+    {'observation': [1., 2.], 'reward': 1., 'inner_terminated': True},
+    {'observation': [1., 2.], 'reward': 1., 'truncated': True},
+])
+def test_append_environment_output_matches_recording_without_returned_copies(payload, monkeypatch):
+    from mouse_core.data import append_environment_output
+    descriptors = {'stream': {'name': 'lake'}, 'time': 2.5}
+    reference, appended = EventLog(), EventLog()
+    returned = record_environment_output(reference, descriptors=descriptors, payload=payload,
+                                         episode_index=0, step_index=0)
+    expected = reference.to_dataset().to_list()
+
+    def unwanted_copy(*args, **kwargs):
+        raise AssertionError('Append-only recording must not request returned event snapshots')
+
+    monkeypatch.setattr(EventLog, 'event', unwanted_copy)
+    assert append_environment_output(appended, descriptors=descriptors, payload=payload,
+                                     episode_index=0, step_index=0) is None
+    payload['observation'][0] = 99.
+    descriptors['stream']['name'] = 'changed'
+    returned[0]['payload']['observation'][0] = 88.
+    assert appended.to_dataset().to_list() == reference.to_dataset().to_list() == expected
+
+
+def test_owned_latest_step_does_not_repeat_json_normalization(monkeypatch):
+    import mouse_core.data.event_transform as module
+    log = episode()
+    expected = latest_environment_decision(log)
+
+    def repeated_normalization(*args, **kwargs):
+        raise AssertionError('Owned records are already normalized on append')
+
+    monkeypatch.setattr(module, '_json', repeated_normalization)
+    monkeypatch.setattr(module, '_descriptors', repeated_normalization)
+    validate_latest_environment_step(log)
+    assert latest_environment_decision(log) == expected
+    assert latest_environment_packet(log) == expected['events']
+
+
+@pytest.mark.parametrize('mutation', ['missing_action', 'wrong_index', 'bad_flag', 'collision'])
+def test_owned_latest_step_still_validates_protocol(mutation):
+    events = episode().events
+    if mutation == 'missing_action':
+        del events[3]
+    elif mutation == 'wrong_index':
+        events[3]['step_index'] = 99
+    elif mutation == 'bad_flag':
+        events[-1]['payload']['terminated'] = 'yes'
+    else:
+        events[3]['payload']['observation'] = 9
+    owned = EventLog()
+    for event in events:
+        owned.append(**event)
+    with pytest.raises(ValueError):
+        validate_latest_environment_step(owned)
