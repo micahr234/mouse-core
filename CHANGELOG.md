@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-07
+
+- Releases are distributed through GitHub tags; automated PyPI publishing is disabled.
+
 - Require custom MLP and reasoning norms to receive the loaded backbone's
   explicit RMSNorm epsilon, with no independent default or missing-field fallback.
   Update all example callers, including the diffusion head.
