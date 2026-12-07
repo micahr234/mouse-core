@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Update continuous decoding for Transformers 5.27's explicit KV tensor metadata
+  API. Preserve shared paged storage and report cache allocation failures with
+  the configured pool size. Require Transformers 5.27 and update the optional
+  kernels dependency to 0.19.
+
 ## [1.0.0] - 2026-12-07
 
 - Releases are distributed through GitHub tags; automated PyPI publishing is disabled.

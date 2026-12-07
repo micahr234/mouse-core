@@ -145,14 +145,19 @@ def _compute_notebook_setup(filename, backend, **overrides):
 
 def test_qwen_compute_text_has_exact_configured_token_counts():
     from transformers import AutoTokenizer
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
 
     from mouse_core.data import Tokenizer
 
     try:
+        # HF 5.27 can construct an empty tokenizer from a config-only snapshot.
+        # This integration test requires the actual cached tokenizer artifact.
+        artifact = hf_hub_download("Qwen/Qwen3-0.6B", "tokenizer.json", local_files_only=True)
         backend = AutoTokenizer.from_pretrained(
-            "Qwen/Qwen3-0.6B", local_files_only=True
+            str(Path(artifact).parent), local_files_only=True
         )
-    except OSError:
+    except (OSError, LocalEntryNotFoundError):
         pytest.skip("Qwen tokenizer is not cached locally")
     (token,) = backend.encode(" .", add_special_tokens=False)
     assert token == 659

@@ -7,7 +7,7 @@ import pytest
 import torch
 from torch import nn
 from transformers.generation import ContinuousBatchingConfig
-from transformers.generation.continuous_batching.cache import PagedAttentionCache
+from transformers.generation.continuous_batching.cache import PagedAttentionCache, FullAttentionCacheAllocator
 from transformers.generation.continuous_batching.scheduler import FIFOScheduler
 
 from mouse_core.models import Backbone, DecodeCache
@@ -194,21 +194,45 @@ def test_invalid_capacity_configuration(kwargs, message):
         ContinuousDecodeSession(cast(nn.Module, backbone().model), **opts)
 
 
-def test_cache_memory_error_explains_inference_pool_and_preserves_cause(monkeypatch):
-    from transformers.generation.continuous_batching.cache import PagedAttentionMemoryHandler
+@pytest.mark.parametrize('architecture', ['qwen3', 'llama'])
+@pytest.mark.parametrize('autocast_dtype', [None, torch.bfloat16])
+def test_cache_metadata_matches_projection_shapes_and_precision(architecture, autocast_dtype):
+    model = backbone(architecture, autocast_dtype=autocast_dtype)
+    session = model.decode_session(2, max_batch_tokens=4, cache_capacity_tokens=2 * PAGE_SIZE)
+    try:
+        assert session._cache is not None and session._kv_cache is not None
+        allocator = session._cache.layer_to_allocator[0]
+        layers = cast(Any, model.model).layers
+        assert isinstance(allocator, FullAttentionCacheAllocator)
+        assert allocator.num_key_value_heads * allocator.head_dim == layers[0].self_attn.k_proj.out_features
+        assert session._kv_cache.shape[:2] == (len(layers), 2)
+        assert session._kv_cache.dtype == (autocast_dtype or model.dtype)
+        assert session._kv_cache.device == next(model.parameters()).device
+        assert not session._cache.use_prefix_sharing
+        assert session._kv_cache.untyped_storage().data_ptr() == allocator.cache_tensor.untyped_storage().data_ptr()
+    finally:
+        session.close()
 
-    # Exercise HF's actual footprint rejection without allocating a large cache
-    # or depending on available GPU memory.
-    monkeypatch.setattr(PagedAttentionMemoryHandler, 'get_available_memory', lambda self: 0)
+
+@pytest.mark.parametrize('error_type', [MemoryError, torch.OutOfMemoryError])
+def test_cache_memory_error_explains_inference_pool_and_preserves_cause(monkeypatch, error_type):
+    model = backbone(autocast_dtype=torch.bfloat16)
+    zeros = torch.zeros
+    failure = error_type('KV allocation failed')
+    def allocate(*args, **kwargs):
+        # HF 5.27 allocates its byte pool directly; fail only that allocation.
+        if kwargs.get('dtype') == torch.uint8:
+            raise failure
+        return zeros(*args, **kwargs)
+    monkeypatch.setattr(torch, 'zeros', allocate)
     with pytest.raises(MemoryError, match='Cannot allocate the continuous decode cache') as raised:
-        backbone(autocast_dtype=torch.bfloat16).decode_session(
+        model.decode_session(
             2, max_batch_tokens=4, cache_capacity_tokens=2 * PAGE_SIZE)
     message = str(raised.value)
     for detail in (f'cache_capacity_tokens={2 * PAGE_SIZE}', 'max_batch_tokens=4',
                    'batch_size=2', 'cache_dtype=torch.bfloat16', 'training batch size'):
         assert detail in message
-    assert isinstance(raised.value.__cause__, MemoryError)
-    assert 'Memory footprint' in str(raised.value.__cause__)
+    assert raised.value.__cause__ is failure
 
 
 def test_live_mask_cannot_be_changed_by_cache_configuration():

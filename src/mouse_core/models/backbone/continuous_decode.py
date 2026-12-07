@@ -18,7 +18,6 @@ import torch
 from torch.nn.attention.flex_attention import BlockMask, FlexKernelOptions, flex_attention
 from transformers.generation import ContinuousBatchingConfig
 from transformers.generation.continuous_batching.cache import PagedAttentionCache, FullAttentionCacheAllocator
-from transformers.generation.continuous_batching.distributed import DistributedHelper
 from transformers.generation.continuous_batching.requests import RequestState
 from transformers.generation.continuous_batching.scheduler import FIFOScheduler
 
@@ -150,6 +149,16 @@ class ContinuousDecodeSession:
         self.autocast_dtype = check_autocast_dtype(autocast_dtype, self.dtype)
         self._precision = (self.dtype, self.autocast_dtype, self.residual_dtype)
         self._backbone_ref: Any = None
+        # Mouse owns the Qwen/Llama projection path, so its KV shapes are known
+        # without running HF's language-model metadata probe. The token length
+        # is illustrative; HF uses the head count and head dimension to size pages.
+        cache_dtype = autocast_dtype or self.dtype
+        head_dim = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
+        kv_shape = torch.Size((1, cfg.num_key_value_heads, 1, head_dim))
+        cached_tensor_meta = {
+            index: [(kv_shape, cache_dtype, self.device), (kv_shape, cache_dtype, self.device)]
+            for index in range(len(self.model.layers))
+        }
         try:
             self._cache: PagedAttentionCache | None = PagedAttentionCache(
                 cfg,
@@ -163,11 +172,10 @@ class ContinuousDecodeSession:
                     use_cuda_graph=False,
                     use_async_batching=False,
                 ),
-                device=self.device, dtype=autocast_dtype or self.dtype,
-                distributed_helper=DistributedHelper(None, None),
-                model_supports_logits_to_keep=True,
+                device=self.device, dtype=cache_dtype,
+                cached_tensor_meta=cached_tensor_meta,
             )
-        except MemoryError as exc:
+        except (MemoryError, torch.OutOfMemoryError) as exc:
             raise MemoryError(
                 "Cannot allocate the continuous decode cache with "
                 f"cache_capacity_tokens={cache_capacity_tokens}, "
