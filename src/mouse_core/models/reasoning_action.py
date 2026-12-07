@@ -69,9 +69,9 @@ class ReasoningActionValues:
         return torch.cat((gate[..., :1] + actions, gate[..., 1:]), dim=-1)
 
 
-class ReasoningActionHeads(torch.nn.Module):
+class ReasoningActionHeads[ActionHead: torch.nn.Module, ControlHead: torch.nn.Module](torch.nn.Module):
     """Compose environment-action and reasoning-control heads on the same state."""
-    def __init__(self, *, action_head: torch.nn.Module, reasoning_control_head: torch.nn.Module):
+    def __init__(self, *, action_head: ActionHead, reasoning_control_head: ControlHead):
         super().__init__()
         self.action_head = action_head
         self.reasoning_control_head = reasoning_control_head

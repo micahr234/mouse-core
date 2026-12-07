@@ -909,6 +909,7 @@ def test_unordered_refresh_does_not_reuse_submitted_batch_ids():
     try:
         loader.next_batch()
         pool = loader._pool
+        assert pool is not None
         first_unused = pool.next_submit_index
         pending = dict(pool._pending)
         consumed = loader._next_k

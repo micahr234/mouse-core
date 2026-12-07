@@ -223,7 +223,7 @@ def local_checkpoint(path, *, tied=False, newline=False):
     tokenizer = PreTrainedTokenizerFast(tokenizer_object=backend, eos_token="<eos>", unk_token="<unk>", pad_token="<pad>",
         chat_template='{% for m in messages %}{{ m["content"] }}{% endfor %} assistant:')
     if newline:
-        from tokenizers import AddedToken
+        from transformers import AddedToken
         tokenizer.add_tokens([AddedToken("\n", normalized=False)])
     tokenizer.save_pretrained(path)
     lm = Qwen3ForCausalLM(Qwen3Config(vocab_size=16, hidden_size=16, intermediate_size=32, num_hidden_layers=1,

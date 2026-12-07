@@ -301,6 +301,8 @@ def test_physical_addresses_map_hf_pages_to_layer_major_storage(tokens):
     assert session._cache is not None
     allocator = session._cache.layer_to_allocator[0]
     try:
+        assert session._kv_cache is not None
+        assert allocator.cache_tensor is not None
         assert session._kv_cache.untyped_storage().data_ptr() == allocator.cache_tensor.untyped_storage().data_ptr()
         # Use the scheduler to reserve sectors and interleave each row's pages.
         first = min(tokens, allocator.tokens_per_page)
@@ -417,6 +419,7 @@ def test_capture_stream_reuses_library_warmup_and_preserves_cache(monkeypatch):
                 history[row] = torch.cat((history[row], inputs[row]))
                 torch.testing.assert_close(outputs[row], reference(model, history[row])[-width:],
                                            atol=4e-5, rtol=4e-5)
+            assert isinstance(outputs[0], torch.Tensor)
             saved_outputs.append((outputs[0], outputs[0].clone()))
             if cache._capture_stream is not None:
                 captures.append(cache._capture_stream)
@@ -482,6 +485,7 @@ def test_fragmented_page_table_and_reused_pages_preserve_request_history(device)
         append(0, 1)
         append(1, 1)
         append(0, PAGE_SIZE + 7)
+        assert cache._cache is not None
         allocator = cache._cache.layer_to_allocator[0]
         pages = allocator.block_table['0']
         # The second request occupies a physical page between this request's pages.

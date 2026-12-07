@@ -8,6 +8,7 @@ from mouse_core import CheckpointStore, load_checkpoint
 
 
 class TinyModel(nn.Module):
+    count: torch.Tensor
     def __init__(self):
         super().__init__()
         self.base = nn.Linear(2, 2).requires_grad_(False)

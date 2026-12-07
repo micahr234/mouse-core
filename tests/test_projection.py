@@ -203,7 +203,7 @@ def test_projection_and_prediction_prenorms_run_on_head_tokens() -> None:
     assert output["last_hidden_state"].shape[0] > 3
     for name, gain in (('projection', 2.0), ('q', 3.0), ('policy', 4.0)):
         assert seen[name].shape == (3, 8)
-        torch.testing.assert_close(seen[name], torch.nn.functional.rms_norm(seen[name + "_input"], (8,), torch.full((8,), gain), eps=1e-5))
+        torch.testing.assert_close(seen[name], torch.nn.functional.rms_norm(seen[name + "_input"], (8,), torch.full((8,), gain), eps=1e-6))
 
 
 @pytest.mark.parametrize("head_cls", [MLP, DiscretizedActionHead])
@@ -224,7 +224,7 @@ def test_head_norms_are_not_configurable(head_cls, use_norm: bool) -> None:
 def test_prediction_scale_changes_only_final_linear_initialization(head_cls, num_layers: int, scale: float) -> None:
     def build(scale: float) -> MLP:
         torch.manual_seed(42)
-        kwargs: dict[str, Any] = dict(in_features=8, hidden_dim=12, num_layers=num_layers, propagate_gradient=1.0, scale=scale)
+        kwargs: dict[str, Any] = dict(in_features=8, hidden_dim=12, num_layers=num_layers, propagate_gradient=1.0, scale=scale, rms_norm_eps=1e-6)
         if head_cls is DiscretizedActionHead:
             return head_cls(action_vectors=torch.tensor([[-1.0], [1.0]]), **kwargs)
         return head_cls(out_features=2, **kwargs)

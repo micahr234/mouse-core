@@ -1,4 +1,5 @@
 """Core-only storage, packing and live sampling tests; no experiment dependency."""
+from typing import Any, Literal
 from dataclasses import replace
 
 import pytest
@@ -24,7 +25,7 @@ def prepared(residual=True, wrap="decision"):
     return parts, inputs, data, trace
 
 
-def bank_and_loader(episode, *, sampling='sequential', sample_budget=2, token_budget=None, capacity=4):
+def bank_and_loader(episode, *, sampling: Literal['sequential', 'random'] = 'sequential', sample_budget: int | None = 2, token_budget: int | None = None, capacity=4):
     dataset = ReasoningDataset(capacity_episodes=capacity)
     for step in range(capacity):
         dataset.append(replace(episode, generated_step=step))
@@ -66,6 +67,7 @@ def test_sparse_split_pack_roundtrip_reorders_duplicates_and_replays_live_weight
         assert gradient is None
     else:
         assert gradient is not None and gradient.abs().sum() > 0
+    assert embedding.embeddings["text"].embed_tokens.weight.grad is not None
     assert embedding.embeddings["text"].embed_tokens.weight.grad[9:10].abs().sum() > 0
     torch.testing.assert_close(records[0].latent_values, frozen_vectors)
 
@@ -171,7 +173,7 @@ def test_dataset_requires_positive_integer_capacity(capacity):
 @pytest.mark.parametrize('settings', [dict(sample_budget=0), dict(sample_budget=True),
     dict(sample_budget=None), dict(token_budget=1), dict(sampling='other')])
 def test_loader_rejects_invalid_budgets_and_sampling(settings):
-    kwargs = dict(dataset=ReasoningDataset(capacity_episodes=100), sample_budget=1,
+    kwargs: dict[str, Any] = dict(dataset=ReasoningDataset(capacity_episodes=100), sample_budget=1,
                   token_budget=None, sampling='sequential', seed=0)
     kwargs.update(settings)
     with pytest.raises(ValueError):
@@ -242,6 +244,7 @@ def test_start_only_replay_preserves_boundaries_labels_and_matches_literal_forwa
     actual = reasoner(batch, embedding=embedding, backbone=backbone)
     torch.testing.assert_close(actual[:, 0], torch.stack(expected))
     actual[:, 0].square().sum().backward()
+    assert embedding.embeddings["text"].embed_tokens.weight.grad is not None
     assert embedding.embeddings["text"].embed_tokens.weight.grad[9:10].abs().sum() > 0
     assert all(p.grad is None for p in reasoner.input_projection.parameters())
     for key, value in original.items():

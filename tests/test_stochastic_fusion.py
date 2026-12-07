@@ -129,7 +129,7 @@ def test_optimizer_dynamic_shapes_reuse_graph_and_preserve_live_parameters(monke
     def backend(graph, inputs):
         graphs.append(graph)
         return graph.forward
-    compiled = torch.compile(_rmsprop_update_, backend=backend, fullgraph=True,
+    compiled = torch.compile(_rmsprop_update_, backend=backend, fullgraph=True,  # pyright: ignore[reportCallIssue] -- upstream overload omits isolate_recompiles
                              dynamic=True, isolate_recompiles=True)
     parameters = [torch.nn.Parameter(torch.ones(n, 3)) for n in range(4, 24)]
     pointers = [p.data_ptr() for p in parameters]

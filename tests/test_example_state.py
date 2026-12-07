@@ -1,4 +1,5 @@
 """Notebook run state is explicit and cannot leak between function calls."""
+from typing import Any
 import ast
 import json
 from pathlib import Path
@@ -50,7 +51,7 @@ def training_function():
         batches.append(True)
         return torch.ones(2, 2), TensorDict({'sequence_ids': torch.zeros(2, dtype=torch.long),
             'step_ids': torch.arange(2), 'q_star': torch.ones(2, 2)}, batch_size=[])
-    namespace = dict(torch=torch, modules=modules, encoder=modules['encoder'], q_head=modules['q_head'],
+    namespace: dict[str, Any] = dict(torch=torch, modules=modules, encoder=modules['encoder'], q_head=modules['q_head'],
         loader=SimpleNamespace(next_batch=next_batch), optimizer=optimizer, device=torch.device('cpu'),
         objective=SupervisedObjective(loss_type='mse', target_temperature=None), training_step=999)
     tree = ast.parse(source(EXAMPLES / '05_train_offline_sv.ipynb'))
@@ -86,7 +87,7 @@ def test_ppo_closes_local_environment_on_collection_error():
     env = SimpleNamespace(names=[], envs=[], close=lambda: closed.append(True))
     def fail():
         raise RuntimeError('collection failed')
-    namespace = dict(torch=torch, REPEAT_COUNT=1, MAX_STEPS_PER_EPISODE=3,
+    namespace: dict[str, Any] = dict(torch=torch, REPEAT_COUNT=1, MAX_STEPS_PER_EPISODE=3,
         make_rollout_env=lambda **kw: env, modules=SimpleNamespace(eval=fail))
     tree = ast.parse(source(EXAMPLES / '07_train_online_ppo.ipynb'))
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'run_rollout')

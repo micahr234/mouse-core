@@ -1,9 +1,12 @@
 """Independent transformer residual precision across packed and cached execution."""
+from typing import Any, cast
 from contextlib import closing
 import pytest
 import torch
 from torch import nn
 from mouse_core.models import Backbone, LoRAConfig
+from transformers.models.qwen3.modeling_qwen3 import Qwen3DecoderLayer
+from transformers.generation.continuous_batching.cache import FullAttentionCacheAllocator
 from mouse_core.models.backbone.packed_train import _attention_output
 
 
@@ -36,7 +39,9 @@ def test_residual_precision_packed_dense_cached_and_deferred(residual_dtype, bas
         assert session.residual_dtype == residual_dtype
         assert actual.dtype == residual_dtype and all(h.dtype == residual_dtype for h in layers)
         torch.testing.assert_close(actual[0], packed[2:], rtol=0, atol=0)
+        assert session._cache is not None
         allocator = session._cache.layer_to_allocator[0]
+        assert isinstance(allocator, FullAttentionCacheAllocator)
         key, value = allocator._kv_token_views[0]
         assert key.dtype == value.dtype == (autocast or base_dtype)
 
@@ -132,7 +137,7 @@ def test_every_layer_uses_same_precision_and_weights_in_train_and_decode(dtype, 
 @pytest.mark.parametrize("obsolete", ["train_autocast_dtype", "decode_autocast_dtype"])
 def test_separate_training_or_decode_precision_is_rejected(obsolete):
     with pytest.raises(TypeError, match="separate precision"):
-        Backbone(architecture="qwen3", dtype=torch.float32, **{obsolete: torch.bfloat16})
+        cast(Any, Backbone)(architecture="qwen3", dtype=torch.float32, **{obsolete: torch.bfloat16})
 
 
 @pytest.mark.parametrize("field,value", [("autocast_dtype", torch.bfloat16),
@@ -162,7 +167,8 @@ def test_embedding_values_enter_residual_stream_without_bf16_round_trip(path, re
     model = make_backbone(residual_dtype, dtype=torch.bfloat16)
     # Zero the branches so the transformer must preserve the incoming residual
     # exactly. These embedding values collapse to 1.0 if rounded through BF16.
-    for layer in model.model.layers:
+    for module in model.model.layers:
+        layer = cast(Qwen3DecoderLayer, module)
         layer.self_attn.o_proj.weight.zero_()
         layer.mlp.down_proj.weight.zero_()
     table = nn.Embedding(4, 32, dtype=residual_dtype)

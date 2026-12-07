@@ -1,10 +1,10 @@
 """Prevent notebook optimization and target-update conventions from drifting."""
+from typing import Any, cast
 from copy import deepcopy
 import ast
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 import torch
@@ -75,7 +75,7 @@ def test_each_notebook_updates_components_with_independent_rates(path, rates):
     if not path.name.startswith('10_'):
         del encoder['reasoner']
     online = ReasoningModules('23' if path.name.startswith('23_') else '25')
-    encoder["backbone"] = LoRALinear(encoder["backbone"], LoRAConfig(rank=1))
+    encoder["backbone"] = LoRALinear(cast(nn.Linear, encoder["backbone"]), LoRAConfig(rank=1))
     q_head = nn.Linear(2, 2)
     q_heads = nn.ModuleDict({'n2': q_head})
     modules = nn.ModuleDict({'encoder': encoder, 'q_heads' if path.name.startswith('13_') else 'q_head':

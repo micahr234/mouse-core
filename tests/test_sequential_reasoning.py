@@ -1,5 +1,6 @@
 """Independent token, recurrence, cache and gradient checks for reasoning variants."""
 from copy import deepcopy
+from typing import Literal, overload
 
 import pytest
 import torch
@@ -13,6 +14,22 @@ from tests.test_residual_reasoning import CausalBackbone, batch
 
 
 VARIANTS = [(True, False), (False, True), (True, True)]
+
+
+@overload
+def components(*, latent_residual_enabled, adaptive_depth: Literal[False], latent_feedback_scope, cap=3, real: Literal[False] = False) -> tuple[MultiEmbedding, CausalBackbone, SequentialReasoner, nn.Linear]: ...
+
+@overload
+def components(*, latent_residual_enabled, adaptive_depth: Literal[True], latent_feedback_scope, cap=3, real: Literal[False] = False) -> tuple[MultiEmbedding, CausalBackbone, SequentialReasoner, ReasoningActionHeads[nn.Linear, nn.Linear]]: ...
+
+@overload
+def components(*, latent_residual_enabled, adaptive_depth: Literal[False], latent_feedback_scope, cap=3, real: Literal[True]) -> tuple[MultiEmbedding, Backbone, SequentialReasoner, nn.Linear]: ...
+
+@overload
+def components(*, latent_residual_enabled, adaptive_depth: Literal[True], latent_feedback_scope, cap=3, real: Literal[True]) -> tuple[MultiEmbedding, Backbone, SequentialReasoner, ReasoningActionHeads[nn.Linear, nn.Linear]]: ...
+
+@overload
+def components(*, latent_residual_enabled, adaptive_depth: bool, latent_feedback_scope, cap=3, real: bool = False) -> tuple[MultiEmbedding, Backbone | CausalBackbone, SequentialReasoner, ReasoningActionHeads[nn.Linear, nn.Linear] | nn.Linear]: ...
 
 
 def components(*, latent_residual_enabled, adaptive_depth, latent_feedback_scope, cap=3, real=False):
@@ -206,7 +223,9 @@ def test_value_reasoning_trains_each_generated_output_and_repeated_initial_embed
     loss.backward()
     assert (values.control_values.grad[0] != 0).nonzero().tolist() == [[0, 1], [1, 1], [2, 0]]
     assert (values.action_values.grad[0] != 0).nonzero().tolist() == [[2, 2]]
+    assert embedding.embeddings["text"].embed_tokens.weight.grad is not None
     assert embedding.embeddings["text"].embed_tokens.weight.grad[9:10].abs().sum() > 0
+    assert embedding.embeddings['text'].embed_tokens.weight.grad is not None
     assert embedding.embeddings['text'].embed_tokens.weight.grad[9].count_nonzero() > 0
     assert reasoner.norm.weight.grad is None
 
@@ -249,9 +268,12 @@ def test_input_projection_standard_initialization_and_zero_head_gradient_startup
             environment_targets=torch.tensor([1., -2., 3.]), weights=torch.ones(3),
             think_reward=-0., gamma_think=1., min_depth=1)
         loss.backward()
+        assert head.action_head.weight.grad is not None
         assert head.action_head.weight.grad.abs().sum() > 0
         if step == 1:
+            assert reasoner.input_projection.down_proj.weight.grad is not None
             assert reasoner.input_projection.down_proj.weight.grad.abs().sum() > 0
+            assert hidden.grad is not None
             assert hidden.grad.abs().sum() > 0
         optimizer.step()
     assert not torch.equal(reasoner.input_projection.down_proj.weight, before)
@@ -329,7 +351,11 @@ def test_generated_trace_remains_trainable_through_frozen_backbone(backend, devi
         gradients = [parameter.grad for parameter in root.parameters() if parameter.requires_grad]
         assert gradients and all(gradient is not None and torch.isfinite(gradient).all()
                                  for gradient in gradients)
-        assert sum(gradient.abs().sum() for gradient in gradients) > 0
+        total = 0.
+        for gradient in gradients:
+            assert gradient is not None
+            total += float(gradient.abs().sum())
+        assert total > 0
     assert all(parameter.grad is None for parameter in backbone.parameters())
 
 

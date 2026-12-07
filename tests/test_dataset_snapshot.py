@@ -112,6 +112,7 @@ def test_growing_replay_refresh_preserves_batches_and_releases_snapshots(workers
     paths, retained = [], []
     payloads = []
     pool = actual._pool
+    assert pool is not None
     pids = [worker.pid for worker in pool._processes]
     try:
         for generation in range(3):
@@ -144,13 +145,13 @@ def test_growing_replay_refresh_preserves_batches_and_releases_snapshots(workers
                 for _ in range(actual._prefetch):
                     equal_batches(actual.next_batch(), expected.next_batch())
                 expected.refresh()
-                assert all(not path.exists() for path in paths)
+                assert all(path is not None and not path.exists() for path in paths)
         assert max(payloads) < 128 * 1024
         assert max(payloads) - min(payloads) < 4096
     finally:
         actual.close()
         expected.close()
-    assert all(not path.exists() for path in paths)
+    assert all(path is not None and not path.exists() for path in paths)
     for before, after in retained:
         equal_batches(before, after)
 
@@ -234,7 +235,7 @@ def test_clearing_store_releases_previous_snapshot():
         with pytest.raises(RuntimeError, match='no eligible samples'):
             for _ in range(actual._prefetch + 1):
                 actual.next_batch()
-    assert all(not path.exists() for path in paths)
+    assert all(path is not None and not path.exists() for path in paths)
 
 
 @pytest.mark.parametrize('workers', [0, 4])
@@ -251,10 +252,10 @@ def test_refresh_replaces_mixture_without_restarting_or_reusing_batch_ids(worker
         assert actual._pool is pool
         if pool:
             assert pool._pending == old_pending
-            assert all(path.exists() for path in paths)
+            assert all(path is not None and path.exists() for path in paths)
             for _ in old_pending:
                 assert (actual.next_batch()[0]['token_ids'] < 100).all()
-            assert all(not path.exists() for path in paths)
+            assert all(path is not None and not path.exists() for path in paths)
         assert (actual.next_batch()[0]['token_ids'] == 100).all()
         # Restore a two-source mixture using the same processes and batch stream.
         actual.refresh(stores=[first, second], weights=[1.0, 1.0])

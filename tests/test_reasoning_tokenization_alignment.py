@@ -1,4 +1,5 @@
 """Reasoning adds decision metadata to the ordinary offline DQN input pipeline."""
+from typing import Any
 import ast
 import json
 from pathlib import Path
@@ -21,7 +22,7 @@ class CharacterBackend:
 
 def pipeline(filename, compute_tokens):
     cells = json.loads((EXAMPLES / filename).read_text())['cells']
-    namespace = dict(
+    namespace: dict[str, Any] = dict(
         Tokenizer=lambda **kwargs: Tokenizer(**{**kwargs, 'tokenizers': {**kwargs['tokenizers'], 'text': CharacterBackend()}}),
         PRETRAINED='test-owned', MAX_STEPS_PER_EPISODE=5, REPEAT_COUNT=2,
         MAX_ACTIONS=4, MAX_OBS_DISCRETE=64, COMPUTE_TOKENS=compute_tokens,

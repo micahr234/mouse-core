@@ -1,4 +1,5 @@
 """Independently check feedback, additions and gradient boundaries."""
+from typing import Any, cast
 import pytest
 import torch
 from mouse_core.models import SequentialReasoner
@@ -45,23 +46,25 @@ def test_pointwise_recurrence_and_detached_feedback_gradients(monkeypatch, resid
     assert gradients[-1] > 0
     # With no attention, detached feedback cannot connect the final loss to
     # the first input unless the additive residual path remains live.
+    assert embedding.embeddings["text"].embed_tokens.weight.grad is not None
     assert bool(embedding.embeddings["text"].embed_tokens.weight.grad[9:10].abs().sum() > 0) is (residual or wrap == "none")
     reasoner.zero_grad(set_to_none=True)
     # Initial embeddings remain learnable even with wrapping and no addition.
     reasoner(trace, embedding=embedding, backbone=backbone).sum().backward()
+    assert embedding.embeddings["text"].embed_tokens.weight.grad is not None
     assert embedding.embeddings["text"].embed_tokens.weight.grad[9:10].abs().sum() > 0
 
 
 @pytest.mark.parametrize('value', [None, False, True, 0, 1, 'true', 'invalid'])
 def test_wrap_mode_requires_supported_string(value):
     with pytest.raises(ValueError, match='latent_feedback_scope'):
-        SequentialReasoner(input_mlp_intermediate_dim=24, input_mlp_output_scale=100., hidden_dim=8, min_depth=1, max_depth=3, rms_norm_eps=1e-6,
+        cast(Any, SequentialReasoner)(input_mlp_intermediate_dim=24, input_mlp_output_scale=100., hidden_dim=8, min_depth=1, max_depth=3, rms_norm_eps=1e-6,
                           latent_residual_enabled=False, latent_feedback_scope=value, adaptive_depth=True)
 
 
 def test_wrap_flag_is_required():
     with pytest.raises(TypeError, match='latent_feedback_scope'):
-        SequentialReasoner(input_mlp_intermediate_dim=24, input_mlp_output_scale=100., hidden_dim=8, min_depth=1, max_depth=3, rms_norm_eps=1e-6,
+        cast(Any, SequentialReasoner)(input_mlp_intermediate_dim=24, input_mlp_output_scale=100., hidden_dim=8, min_depth=1, max_depth=3, rms_norm_eps=1e-6,
                           latent_residual_enabled=False, adaptive_depth=True)
 
 

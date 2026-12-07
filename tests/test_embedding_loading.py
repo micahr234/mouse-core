@@ -138,6 +138,7 @@ def test_new_table_rms_and_fourier_scale_are_initialization_only(init_rms):
     assert rms(embedding.embed_tokens.weight) == pytest.approx(init_rms, rel=0.03)
     values = torch.linspace(-0.99, 0.99, 257)
     assert rms(embedding.features.numeric[0](values)) == pytest.approx(init_rms, rel=0.1)
+    assert embedding.features.position is not None
     assert rms(embedding.features.position(values)) == pytest.approx(init_rms, rel=0.1)
     ids = torch.tensor([0, 1])
     before = embedding(ids).detach().clone()
@@ -145,6 +146,7 @@ def test_new_table_rms_and_fourier_scale_are_initialization_only(init_rms):
         embedding.embed_tokens.weight.mul_(3)
     torch.testing.assert_close(embedding(ids), before * 3)
     embedding(ids).sum().backward()
+    assert embedding.embed_tokens.weight.grad is not None
     torch.testing.assert_close(embedding.embed_tokens.weight.grad[:2], torch.ones(2, 256))
 
 

@@ -1,4 +1,5 @@
 """Recorded actions align to their originating predictions, not arrival readouts."""
+from typing import Any
 import pytest
 import torch
 from mouse_core.objectives import replay_action_indices
@@ -13,6 +14,7 @@ def test_multiple_readouts_missing_requests_and_episode_boundaries():
     assert actions.tolist() == [3, 3, 1, 0]
     q = torch.arange(24.).reshape(6, 4).requires_grad_()
     q[rows, actions].sum().backward()
+    assert q.grad is not None
     assert q.grad.nonzero().tolist() == [[0, 3], [1, 3], [2, 1], [4, 0]]
 
 
@@ -54,11 +56,11 @@ def test_dqn_and_explicit_selection_share_sparse_repeated_alignment(heads, actio
     groups = torch.tensor([0, 0, 0, 0, 1, 1])
     steps = torch.tensor([0, 0, 2, 3, 4, 5])
     shape = (6, 4) if heads is None else (6, heads, 4)
-    q = (torch.arange(torch.tensor(shape).prod()).reshape(shape).float() / 10).requires_grad_()
+    q = (torch.arange(int(torch.tensor(shape).prod())).reshape(shape).float() / 10).requires_grad_()
     delayed = (q.detach() + 1).requires_grad_()
     objective = DqnObjective(action_key=action_key, reward=None, value=None, gate=None,
         temperature=0., discount=boundary_discount(gamma_step=.5, gamma_terminated=0., gamma_truncated=0.))
-    kwargs = dict(objective_data=data, sequence_ids=groups, step_ids=steps,
+    kwargs: dict[str, Any] = dict(objective_data=data, sequence_ids=groups, step_ids=steps,
                   backup_value_predictions=delayed, backup_action_predictions=delayed)
     dense_loss, dense_metrics = objective(predictions=q, **kwargs)
     rows, actions = replay_action_indices({'action': data[action_key]}, groups,
@@ -81,5 +83,6 @@ def test_dqn_and_explicit_selection_share_sparse_repeated_alignment(heads, actio
     dense_loss['action_value'].sum().backward()
     selected_loss['action_value'].sum().backward()
     torch.testing.assert_close(q.grad, explicit_q.grad)
+    assert q.grad is not None
     assert q.grad[[3, 5]].count_nonzero() == 0
     assert delayed.grad is None

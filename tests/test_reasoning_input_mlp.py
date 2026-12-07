@@ -1,4 +1,5 @@
 """Qwen-compatible MLP structure, scaling, and gradient contract."""
+from typing import Any, cast
 import pytest
 import torch
 from transformers import Qwen3Config
@@ -8,7 +9,7 @@ from mouse_core.models import SequentialReasoner
 
 
 def make_reasoner(**overrides):
-    settings = dict(hidden_dim=8, input_mlp_intermediate_dim=24, input_mlp_output_scale=100.,
+    settings: dict[str, Any] = dict(hidden_dim=8, input_mlp_intermediate_dim=24, input_mlp_output_scale=100.,
                     min_depth=1, max_depth=3, rms_norm_eps=1e-6,
                     latent_residual_enabled=True, latent_feedback_scope="sequence", adaptive_depth=True)
     return SequentialReasoner(**(settings | overrides))
@@ -27,6 +28,7 @@ def test_input_matches_qwen_mlp_without_a_residual_and_preserves_gradients():
     actual.square().sum().backward()
     torch.testing.assert_close(x.grad, expected_gradient)
     assert all(p.grad is not None and p.grad.abs().sum() > 0 for p in reasoner.input_projection.parameters())
+    assert reasoner.norm.weight.grad is not None
     assert reasoner.norm.weight.grad.abs().sum() > 0
     with torch.no_grad():
         reasoner.input_projection.down_proj.weight.zero_()
@@ -55,7 +57,7 @@ def test_invalid_intermediate_width(width):
 
 def test_required_mlp_settings():
     with pytest.raises(TypeError, match='input_mlp_intermediate_dim.*input_mlp_output_scale'):
-        SequentialReasoner(hidden_dim=8, min_depth=1, max_depth=1, rms_norm_eps=1e-6,
+        cast(Any, SequentialReasoner)(hidden_dim=8, min_depth=1, max_depth=1, rms_norm_eps=1e-6,
                            latent_residual_enabled=False, latent_feedback_scope="none", adaptive_depth=True)
 
 
@@ -65,6 +67,8 @@ def test_zero_feedback_has_no_embedding_offset():
     output = reasoner.project_inputs(zeros)
     torch.testing.assert_close(output, torch.zeros_like(zeros))
     output.sum().backward()
+    assert reasoner.norm.weight.grad is not None
     assert reasoner.norm.weight.grad.count_nonzero() == 0
-    assert all(p.grad.count_nonzero() == 0 for p in reasoner.input_projection.parameters())
+    assert all(p.grad is not None and p.grad.count_nonzero() == 0 for p in reasoner.input_projection.parameters())
+    assert zeros.grad is not None
     assert zeros.grad.count_nonzero() == 0

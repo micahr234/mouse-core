@@ -425,6 +425,7 @@ def test_worker_snapshot_error_closes_pool_and_releases_shared_memory():
     def build(index, *, snapshot):
         return _batch(index)
     pool = ProcessBatches(build, workers=2, prefetch=3, snapshot={'valid': True})
+    assert pool._payload is not None
     names = set(pool._names) | set(pool._snapshot_payloads) | {pool._payload.name}
     pool.update_snapshot(_BadSnapshot())
     names.update(pool._snapshot_payloads)
@@ -447,6 +448,7 @@ def test_snapshot_views_are_released_before_switching_jobs(monkeypatch):
     output = SharedMemory(create=True, size=65536)
     references = []
     for generation, memory in enumerate(payloads):
+        assert memory.buf is not None
         memory.buf[:] = bytes([generation + 1]) * 16
 
     class Snapshot:

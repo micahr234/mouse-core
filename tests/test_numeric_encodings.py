@@ -1,4 +1,5 @@
 """Width-derived banks and affine scalar features preserve scale and gradients."""
+from typing import Any, cast
 import pytest
 import torch
 from mouse_core.models import Embedding, MultiEmbedding
@@ -16,6 +17,7 @@ def test_fourier_width_sets_bank_and_stays_finite(width):
     assert torch.isfinite(result).all()
     assert not torch.allclose(result[0], result[-1])
     result.square().sum().backward()
+    assert values.grad is not None
     assert torch.isfinite(values.grad).all()
 
 @pytest.mark.parametrize('encoder', ['linear', 'fourier'])
@@ -38,6 +40,7 @@ def test_linear_is_affine_extrapolates_and_keeps_zero_visible():
     torch.testing.assert_close(result[1:]-result[:-1], (result[3]-result[2]).expand(4,-1))
     assert result[2].square().sum()>0
     result[-1].sum().backward()
+    assert values.grad is not None
     assert values.grad[-1] != 0
     assert feature.proj.weight.grad is not None
 
@@ -48,7 +51,7 @@ def test_invalid_width(constructor,width):
 
 @pytest.mark.parametrize('setting', ['num_frequencies','position_num_frequencies'])
 def test_removed_counts_are_rejected(setting):
-    with pytest.raises(TypeError,match=setting):Embedding(vocab_size=4,hidden_dim=8,**{setting:4})
+    with pytest.raises(TypeError,match=setting):cast(Any, Embedding)(vocab_size=4,hidden_dim=8,**{setting:4})
 
 @pytest.mark.parametrize('mode', ['invalid',None,3])
 def test_invalid_numeric_mode(mode):
@@ -62,6 +65,7 @@ def test_each_named_numeric_encoder_has_its_own_learned_projection(mode):
                         numeric_encoding=mode,position_encoding=mode)
     energy,time=embedding.features.numeric
     assert energy.proj.weight.data_ptr() != time.proj.weight.data_ptr()
+    assert embedding.features.position is not None
     assert time.proj.weight.data_ptr() != embedding.features.position.proj.weight.data_ptr()
     before=time.proj.weight.detach().clone()
     energy(torch.tensor([-.5, .5])).sum().backward()

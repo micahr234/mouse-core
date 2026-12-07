@@ -54,6 +54,7 @@ class _WorkerSnapshot:
         if name != self.name:
             self.close()
             self.memory = SharedMemory(name=name, track=False)
+            assert self.memory.buf is not None
             self.view = self.memory.buf.toreadonly()
             self.value = cloudpickle.loads(self.view)
             self.name = name
@@ -272,6 +273,7 @@ class ProcessBatches:
         payload = cloudpickle.dumps(snapshot)
         memory = SharedMemory(create=True, size=len(payload))
         try:
+            assert memory.buf is not None
             memory.buf[:] = payload
         except BaseException:
             memory.close()

@@ -29,6 +29,7 @@ def test_frozen_backbone_still_backpropagates_into_embeddings():
         backbone_parameter_view(layer, adapters=adapters).requires_grad_(False)
     embedding = nn.Embedding(2, 3)
     layer(embedding(torch.tensor([0]))).square().sum().backward()
+    assert embedding.weight.grad is not None
     assert embedding.weight.grad[0].abs().sum() > 0
     assert all(p.grad is None for p in layer.parameters())
 

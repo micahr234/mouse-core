@@ -83,6 +83,7 @@ def test_both_heads_receive_gradients_and_frozen_head_passes_gradients_to_state(
     head.action_head.requires_grad_(False)
     values = head(states)
     (values.action_values.square().mean() + values.control_values.square().mean()).backward()
+    assert states.grad is not None
     assert states.grad.abs().sum() > 0
     assert all(p.grad is None for p in head.action_head.parameters())
     assert all(p.grad is not None for p in head.reasoning_control_head.parameters())

@@ -145,7 +145,7 @@ class AutoregressiveReasoner(nn.Module):
             generated: list[list[int]] = [[] for _ in heads]
             cursors = [0] * len(segments)
             awaiting_end = [False] * len(segments)
-            final_hidden = [None] * len(heads)
+            final_hidden: list[torch.Tensor | None] = [None] * len(heads)
             prompts = [embeds[segment.context_slices[0].start:segment.head_token_ids[0] + 1]
                        if segment.head_token_ids else embeds[segment.context_slices[0]] for segment in segments]
             def advance(requests: list[int], hidden: torch.Tensor) -> list[torch.Tensor | None]:

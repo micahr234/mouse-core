@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from mouse_core.data.modality import EmbeddingComponentSpec
 import pytest
 import torch
 from tokenizers import Tokenizer as Backend
@@ -224,7 +225,7 @@ def test_offline_dqn_time_notebook_trains_and_uploads(tmp_path, monkeypatch):
         torch.testing.assert_close(restored['encoder'].embedding.features.numeric[0].get_parameter("proj.weight"),
                                    time_projection.weight)
         saved = load_tokenizer(repo_id_or_path=str(tmp_path / 'checkpoint'))
-        assert all(spec.embeddings[0].encoder == 'elapsed_time' for spec in saved.input_fields)
+        assert all(isinstance(spec.embeddings[0], EmbeddingComponentSpec) and spec.embeddings[0].encoder == 'elapsed_time' for spec in saved.input_fields)
         assert saved.numeric_encoders == ns['tokenizer'].numeric_encoders
     finally:
         if 'loader' in ns:
@@ -304,7 +305,7 @@ def test_time_notebook_broadcast_additions_and_gradients(tmp_path):
     backend.save_pretrained(tmp_path / 'text')
     notebook = Path(__file__).resolve().parents[1] / 'examples/22_train_offline_dqn_time.ipynb'
     cells = json.loads(notebook.read_text())['cells']
-    namespace = dict(Tokenizer=Tokenizer, PRETRAINED=str(tmp_path / 'text'),
+    namespace: dict[str, Any] = dict(Tokenizer=Tokenizer, PRETRAINED=str(tmp_path / 'text'),
                      TIME_FOURIER_MIN=0., TIME_FOURIER_MAX=60.)
     exec(compile(''.join(cells[7]['source']), str(notebook), 'exec'), namespace)
     tok = namespace['tokenizer']
@@ -321,6 +322,7 @@ def test_time_notebook_broadcast_additions_and_gradients(tmp_path):
     torch.testing.assert_close(embedded, expected)
     assert (packed['embedding_scales'] == 1).all()
     embedded.square().mean().backward()
+    assert model.features.numeric[0].proj.weight.grad is not None
     assert model.features.numeric[0].proj.weight.grad.abs().sum() > 0
     assert len(embedded) == len(namespace['timed']['token_ids'])
-    assert all(spec.embeddings[0].encoder == 'elapsed_time' for spec in tok.input_fields)
+    assert all(isinstance(spec.embeddings[0], EmbeddingComponentSpec) and spec.embeddings[0].encoder == 'elapsed_time' for spec in tok.input_fields)

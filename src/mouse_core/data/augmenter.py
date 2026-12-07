@@ -356,6 +356,7 @@ class Augmenter:
         if not (self.enabled and any(spec.is_active() for spec in self.fields)):
             return step
         row = dict(step)
+        descriptors = descriptors or {}
         draws = self._draws_for_step(row)
         for index, spec in enumerate(self.fields):
             if any(k not in (descriptors or {}) or descriptors[k] != v

@@ -1,4 +1,5 @@
 """Route each token to the embedding owned by its named tokenizer."""
+from typing import cast
 from collections.abc import Mapping, Sequence
 
 import torch
@@ -35,7 +36,8 @@ class MultiEmbedding(nn.Module):
         if any(module.features.numeric or module.features.position is not None for module in embeddings.values()):
             raise ValueError("Configure numeric and position features on MultiEmbedding, not its token tables")
         self.tokenizer_names = tuple(sorted(embeddings))
-        self.embeddings = nn.ModuleDict({name: embeddings[name] for name in self.tokenizer_names})
+        self.embeddings = cast(Mapping[str, Embedding], nn.ModuleDict(
+            {name: embeddings[name] for name in self.tokenizer_names}))
         self.hidden_dim = embeddings[self.tokenizer_names[0]].hidden_dim
         self.features = FeatureAdditions(
             hidden_dim=self.hidden_dim, numeric_field_names=numeric_field_names,

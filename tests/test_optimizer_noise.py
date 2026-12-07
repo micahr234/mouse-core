@@ -5,6 +5,7 @@ import pytest
 import torch
 from torch import nn
 from mouse_core import MouseOptimizer
+from mouse_core.precision_optim import PrecisionOptimizer
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
@@ -38,6 +39,7 @@ def test_noise_validates_transition_count_before_update(count):
     with pytest.raises(ValueError, match="positive online_transition_count"):
         optimizer.step(0, online_transition_count=count)
     torch.testing.assert_close(source.weight, original)
+    assert isinstance(optimizer.inner, torch.optim.Optimizer)
     assert not optimizer.inner.state
 
 
@@ -52,11 +54,12 @@ def test_disabled_noise_preserves_rng_and_precision_rmsprop_fast_path(monkeypatc
     def record(*args, **kwargs):
         called.append(True)
         return kernel(*args, **kwargs)
-    monkeypatch.setattr(precision, "_rmsprop_kernel", lambda device: record)
+    monkeypatch.setattr(precision, "_rmsprop_update_", record)
     rng = torch.random.get_rng_state()
     optimizer.step(0)
     assert called == [True]
     assert torch.equal(rng, torch.random.get_rng_state())
+    assert isinstance(optimizer.inner, PrecisionOptimizer)
     assert optimizer.inner.update_transform is None
 
 
@@ -124,5 +127,7 @@ def test_bf16_weights_get_noise_in_fp64_before_final_rounding(monkeypatch):
     optimizer.step(0, online_transition_count=10)
     assert writes[0].dtype == torch.float64
     assert writes[0].item() == pytest.approx(1 - .01 * math.sqrt(2 * .001 / 10), abs=1e-14)
+    assert isinstance(optimizer.inner, PrecisionOptimizer)
     assert optimizer.inner.gradient_transform is None
+    assert isinstance(optimizer.inner, PrecisionOptimizer)
     assert optimizer.inner.update_transform is None

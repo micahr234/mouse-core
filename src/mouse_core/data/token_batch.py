@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -67,7 +67,7 @@ def _position_arrays(values, mask, shape):
     return values, mask
 
 
-@dataclass
+@dataclass(init=False)
 class StepTokens:
     """One step's token IDs, numeric payloads, and tokenizer-marked head tokens.
 
@@ -84,29 +84,60 @@ class StepTokens:
     numeric_values: np.ndarray  # [T] scaled values; zero for nonnumeric tokens
     numeric_mask: np.ndarray  # [T] bool
     head_mask: np.ndarray  # [T] bool
-    objective_fields: dict[str, Any] = field(default_factory=dict)
-    tokenizer_ids: np.ndarray | None = None
-    numeric_field_ids: np.ndarray | None = None
-    numeric_field_names: tuple[str, ...] = ()
-    tokenizer_names: tuple[str, ...] = ("default",)
-    position_values: np.ndarray | None = None
-    position_mask: np.ndarray | None = None
-    field_start_mask: np.ndarray | None = None
-    field_end_mask: np.ndarray | None = None
-    embedding_token_ids: np.ndarray | None = None
-    embedding_tokenizer_ids: np.ndarray | None = None
-    embedding_numeric_values: np.ndarray | None = None
-    embedding_numeric_ids: np.ndarray | None = None
-    embedding_scales: np.ndarray | None = None
+    objective_fields: dict[str, Any]
+    tokenizer_ids: np.ndarray
+    numeric_field_ids: np.ndarray
+    numeric_field_names: tuple[str, ...]
+    tokenizer_names: tuple[str, ...]
+    position_values: np.ndarray
+    position_mask: np.ndarray
+    field_start_mask: np.ndarray
+    field_end_mask: np.ndarray
+    embedding_token_ids: np.ndarray
+    embedding_tokenizer_ids: np.ndarray
+    embedding_numeric_values: np.ndarray
+    embedding_numeric_ids: np.ndarray
+    embedding_scales: np.ndarray
 
-
-    def __post_init__(self) -> None:
-        token_ids = np.asarray(self.token_ids, dtype=np.int64)
+    def __init__(
+        self,
+        token_ids: np.ndarray,
+        numeric_values: np.ndarray,
+        numeric_mask: np.ndarray,
+        head_mask: np.ndarray,
+        objective_fields: dict[str, Any] | None = None,
+        tokenizer_ids: np.ndarray | None = None,
+        numeric_field_ids: np.ndarray | None = None,
+        numeric_field_names: tuple[str, ...] = (),
+        tokenizer_names: tuple[str, ...] = ("default",),
+        position_values: np.ndarray | None = None,
+        position_mask: np.ndarray | None = None,
+        field_start_mask: np.ndarray | None = None,
+        field_end_mask: np.ndarray | None = None,
+        embedding_token_ids: np.ndarray | None = None,
+        embedding_tokenizer_ids: np.ndarray | None = None,
+        embedding_numeric_values: np.ndarray | None = None,
+        embedding_numeric_ids: np.ndarray | None = None,
+        embedding_scales: np.ndarray | None = None,
+    ) -> None:
+        inputs = {
+            "token_ids": token_ids, "numeric_values": numeric_values,
+            "numeric_mask": numeric_mask, "head_mask": head_mask,
+            "field_start_mask": field_start_mask, "field_end_mask": field_end_mask,
+            "embedding_token_ids": embedding_token_ids,
+            "embedding_tokenizer_ids": embedding_tokenizer_ids,
+            "embedding_numeric_values": embedding_numeric_values,
+            "embedding_numeric_ids": embedding_numeric_ids,
+        }
+        self.objective_fields = {} if objective_fields is None else objective_fields
+        self.tokenizer_names = tuple(tokenizer_names)
+        self.numeric_field_names = tuple(numeric_field_names)
+        token_ids = np.asarray(token_ids, dtype=np.int64)
         if token_ids.ndim != 1:
             raise ValueError("StepTokens requires a 1-D token_ids array")
         width = 0
         for name in ("embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids"):
-            value = getattr(self, name)
+            value = inputs[name]
             if value is not None:
                 array = np.asarray(value)
                 if array.ndim != 2 or array.shape[0] != len(token_ids):
@@ -114,15 +145,15 @@ class StepTokens:
                 width = array.shape[1]
                 break
         for name in ("embedding_token_ids", "embedding_tokenizer_ids", "embedding_numeric_values", "embedding_numeric_ids"):
-            value = getattr(self, name)
+            value = inputs[name]
             numeric = name == "embedding_numeric_values"
             array = (np.full((len(token_ids), width), 0. if numeric else -1, dtype=np.float64 if numeric else np.int64)
                      if value is None else np.asarray(value))
             if array.shape != (len(token_ids), width) or (not numeric and array.dtype.kind not in "iu"):
                 raise ValueError("Embedding additions must have matching component shapes and integer routes")
             setattr(self, name, array.astype(np.float64 if numeric else np.int64, copy=False))
-        scales = (np.ones((len(token_ids), width), dtype=np.float32) if self.embedding_scales is None
-                  else np.asarray(self.embedding_scales, dtype=np.float32))
+        scales = (np.ones((len(token_ids), width), dtype=np.float32) if embedding_scales is None
+                  else np.asarray(embedding_scales, dtype=np.float32))
         if (scales.shape != (len(token_ids), width) or not np.isfinite(scales).all()
                 or np.any(scales < 0)):
             raise ValueError("Embedding scales must be finite nonnegative [tokens, components]")
@@ -135,19 +166,17 @@ class StepTokens:
                 or not np.isfinite(self.embedding_numeric_values).all()):
             raise ValueError("Invalid embedding component routes or numeric values")
         for name in ("field_start_mask", "field_end_mask"):
-            value = getattr(self, name)
+            value = inputs[name]
             value = np.zeros(token_ids.shape, dtype=bool) if value is None else np.asarray(value)
             if value.shape != token_ids.shape or value.dtype != np.bool_:
                 raise ValueError(f"{name} must be boolean and match token_ids")
             setattr(self, name, value)
-        self.position_values, self.position_mask = _position_arrays(self.position_values, self.position_mask, token_ids.shape)
-        self.numeric_field_names = tuple(self.numeric_field_names)
-        self.numeric_field_ids = _numeric_field_ids(self.numeric_field_ids, self.numeric_mask, self.numeric_field_names)
-        self.tokenizer_names = tuple(self.tokenizer_names)
-        self.tokenizer_ids = _tokenizer_ids(self.tokenizer_ids, token_ids.shape, self.tokenizer_names)
+        self.position_values, self.position_mask = _position_arrays(position_values, position_mask, token_ids.shape)
+        self.numeric_field_ids = _numeric_field_ids(numeric_field_ids, numeric_mask, self.numeric_field_names)
+        self.tokenizer_ids = _tokenizer_ids(tokenizer_ids, token_ids.shape, self.tokenizer_names)
         for name, dtype in (("token_ids", np.int64), ("numeric_values", np.float32),
                             ("numeric_mask", np.bool_), ("head_mask", np.bool_)):
-            array = np.asarray(getattr(self, name), dtype=dtype)
+            array = np.asarray(inputs[name], dtype=dtype)
             if array.shape != token_ids.shape:
                 raise ValueError(f"{name} must have shape [{token_ids.size}], got {array.shape}")
             setattr(self, name, array)

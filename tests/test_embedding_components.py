@@ -1,5 +1,7 @@
 """Shared context additions broadcast without changing sequence positions."""
+from typing import Any
 import numpy as np
+from mouse_core.data.modality import EmbeddingComponentSpec
 import pytest
 import torch
 from mouse_core.data import Tokenizer, EventLog, save_tokenizer, load_tokenizer, TokenCache
@@ -22,7 +24,7 @@ def tokenizer():
                     dict(type='numeric', encoder='clock', source=['descriptors', 'time'])])])
 
 
-def event(owner=0):
+def event(owner=0) -> dict[str, Any]:
     return dict(step_index=0, descriptors={'owner': owner, 'time': 25., 'custom': ['unchanged']}, payload={'message': 'hello world'})
 
 
@@ -130,6 +132,7 @@ def test_additions_can_reuse_primary_tokenizer_embedding():
     result = embedding(**arguments(tokens))
     torch.testing.assert_close(result, 2 * embedding.embed_tokens(torch.tensor([0])))
     result.sum().backward()
+    assert embedding.embed_tokens.weight.grad is not None
     torch.testing.assert_close(embedding.embed_tokens.weight.grad[0], torch.full((4,), 2.))
 
 
@@ -149,6 +152,8 @@ def test_environment_writer_preserves_dataset_descriptors_as_owned_snapshots():
 @pytest.mark.parametrize("numeric_scale", [0., 2.])
 def test_component_scales_apply_to_outputs_and_gradients(numeric_scale, tmp_path):
     tok = tokenizer()
+    assert isinstance(tok.input_fields[0].embeddings[0], EmbeddingComponentSpec)
+    assert isinstance(tok.input_fields[0].embeddings[1], EmbeddingComponentSpec)
     tok.input_fields[0].embeddings[0].scale = .25
     tok.input_fields[0].embeddings[1].scale = numeric_scale
     tokens, _ = tok.pack_rows(rows=[[event()]])
@@ -162,8 +167,10 @@ def test_component_scales_apply_to_outputs_and_gradients(numeric_scale, tmp_path
     actual = embedding(**arguments(tokens))
     torch.testing.assert_close(actual, expected)
     actual.sum().backward()
+    assert embedding.embeddings['owners'].embed_tokens.weight.grad is not None
     torch.testing.assert_close(embedding.embeddings['owners'].embed_tokens.weight.grad[0], torch.full((8,), .5))
     if numeric_scale == 0:
+        assert embedding.features.numeric[0].proj.weight.grad is not None
         assert embedding.features.numeric[0].proj.weight.grad.count_nonzero() == 0
     save_tokenizer(tokenizer=tok, path=tmp_path)
     restored = load_tokenizer(repo_id_or_path=str(tmp_path), tokenizers=tok.tokenizers)
@@ -251,7 +258,7 @@ def test_numeric_notebook_identity_migration_preserves_values_and_gradients(numb
     assert len(new_tokens['token_ids']) == len(old_tokens['token_ids']) == count
     assert new_tok.numeric_field_names == old_tok.numeric_field_names
     torch.manual_seed(42)
-    kwargs = dict(numeric_field_names=new_tok.numeric_field_names, numeric_encoding="fourier")
+    kwargs: dict[str, Any] = dict(numeric_field_names=new_tok.numeric_field_names, numeric_encoding="fourier")
     if multi:
         model = MultiEmbedding(embeddings={'text': Embedding(vocab_size=len(labels), hidden_dim=16)}, **kwargs)
     else:
@@ -271,7 +278,7 @@ def test_numeric_input_without_identity_has_no_categorical_embedding(multi):
     tok = Tokenizer(tokenizers={'text': {'type':'vocabulary', 'tokens':['unused']}}, input_fields=[
         dict(type='numeric', input_field='value', numeric_field='value', fourier_min=-1., fourier_max=1.)])
     tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, descriptors={}, payload={'value':0.})]])
-    kwargs = dict(numeric_field_names=tok.numeric_field_names, numeric_encoding="fourier")
+    kwargs: dict[str, Any] = dict(numeric_field_names=tok.numeric_field_names, numeric_encoding="fourier")
     if multi:
         model = MultiEmbedding(embeddings={'text': Embedding(vocab_size=1, hidden_dim=8)}, **kwargs)
         table = model.embeddings['text'].embed_tokens

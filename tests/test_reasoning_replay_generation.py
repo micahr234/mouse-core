@@ -118,7 +118,9 @@ def test_planned_continuous_gpu_replay_and_backward():
     backbone.requires_grad_(False)
     actual = reasoner(planned, embedding=embedding, backbone=backbone)
     actual.square().sum().backward()
+    assert embedding.embeddings['text'].embed_tokens.weight.grad is not None
     assert embedding.embeddings['text'].embed_tokens.weight.grad.abs().sum() > 0
+    assert reasoner.input_projection.down_proj.weight.grad is not None
     assert reasoner.input_projection.down_proj.weight.grad.abs().sum() > 0
     assert torch.isfinite(actual).all()
 

@@ -156,7 +156,7 @@ def _step_packets(events, *, protocol=_DEFAULT_PROTOCOL, normalized=False):
             raise ValueError('Environment protocol requires lifecycle, action, observation, reward or request roles')
         current = _headers(event)
         explicit = headers is not None and ("step_index" in current or "step_index" in headers)
-        boundary = packet and (
+        boundary = packet and headers is not None and (
             current != headers if explicit else
             current["episode_index"] != headers["episode_index"] or (
                 has_observation and (
@@ -247,6 +247,7 @@ def _read_step(packet, previous, *, protocol):
         )):
             raise ValueError("Cannot start a new episode before the previous episode ends")
     else:
+        assert previous is not None
         if row.get(protocol.episode_start, False) or previous.get(protocol.terminated, False) or previous.get(protocol.truncated, False):
             raise ValueError("Episode reset and ending flags do not match event order")
         if previous.get("action_requested", False) != (action is not None):

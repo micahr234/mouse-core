@@ -1,4 +1,5 @@
 """One decision contract for text spans, learned inputs, and both generators."""
+from typing import Any
 from copy import deepcopy
 import numpy as np
 import pytest
@@ -101,6 +102,7 @@ def test_distinct_learned_inputs_are_live_in_online_and_target_replay():
         expected=embedding.embeddings['reasoning'].embed_tokens.weight[i].expand(2,-1)
         torch.testing.assert_close(recorded[0][trace.update_positions[i]],expected)
     output.sum().backward()
+    assert embedding.embeddings['reasoning'].embed_tokens.weight.grad is not None
     assert (embedding.embeddings['reasoning'].embed_tokens.weight.grad.abs().sum(-1)>0).all()
     delayed=deepcopy(embedding)
     with torch.no_grad():delayed.embeddings['reasoning'].embed_tokens.weight.add_(.5)
@@ -124,7 +126,7 @@ def test_cached_text_reasoning_matches_full_sequence_and_resets():
     head.bias.zero_()
     head.bias[0] = 10
     reasoner = AutoregressiveReasoner(head)
-    kwargs = dict(embedding=embedding, backbone=backbone, tokenizer_name='text',
+    kwargs: dict[str, Any] = dict(embedding=embedding, backbone=backbone, tokenizer_name='text',
                   max_new_tokens=3, end_token_id=0, backend='continuous',
                   max_active_requests=1, do_sample=False, temperature=1.)
     expected = reasoner.generate(full, **kwargs)

@@ -52,8 +52,9 @@ class FeatureAdditions(nn.Module):
             raise ValueError("position_encoding must be None, fourier or linear")
         self.numeric_encoding = numeric_encoding
         self.position_encoding = position_encoding
-        self.numeric = nn.ModuleList(encoders[numeric_encoding](hidden_dim=hidden_dim)
-                                     for _ in self.numeric_field_names)
+        self.numeric = cast(Sequence[FourierFeatures | LinearFeatures],
+                            nn.ModuleList(encoders[numeric_encoding](hidden_dim=hidden_dim)
+                                          for _ in self.numeric_field_names))
         self.position = (None if position_encoding is None else
                          encoders[position_encoding](hidden_dim=hidden_dim))
 

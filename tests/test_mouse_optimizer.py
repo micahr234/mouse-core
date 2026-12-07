@@ -1,6 +1,6 @@
 """Coupled optimizer/target updates, schedules and failure ordering."""
-from collections.abc import Callable
 from typing import Any, cast
+from collections.abc import Callable
 import copy
 
 import pytest
@@ -195,7 +195,7 @@ def test_groups_reject_optimizer_overrides(key, value):
 @pytest.mark.parametrize("key", ["online", "target"])
 def test_online_and_target_are_not_global_arguments(key):
     with pytest.raises(TypeError, match="unexpected keyword"):
-        MouseOptimizer(groups={"weights": {"online": nn.Linear(2, 1), "lr": .1}}, **{key: nn.Linear(2, 1)})
+        cast(Any, MouseOptimizer)(groups={"weights": {"online": nn.Linear(2, 1), "lr": .1}}, **{key: nn.Linear(2, 1)})
 
 
 @pytest.mark.parametrize("settings", [

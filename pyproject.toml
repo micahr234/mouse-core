@@ -48,6 +48,10 @@ all = [
     "mouse-core[examples,kernels]",
 ]
 dev = [
+    "procedural-frozenlake @ git+https://github.com/micahr234/procedural-frozenlake.git@main",
+    "repeat-task-gym @ git+https://github.com/micahr234/repeat-task-gym.git@main",
+    "mouse-gym @ git+https://github.com/micahr234/mouse-gym.git@main",
+    "gymnasium>=1.4.0",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "build>=1.6.1",

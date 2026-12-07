@@ -58,6 +58,7 @@ def test_one_step_bypasses_input_block_in_generation_and_replay(monkeypatch, wra
     states = reasoner(trace, embedding=embedding, backbone=backbone)
     torch.testing.assert_close(states, trace.states[:, 1:])
     states.square().sum().backward()
+    assert embedding.embeddings['text'].embed_tokens.weight.grad is not None
     assert embedding.embeddings['text'].embed_tokens.weight.grad[9].abs().sum() > 0
     assert all(parameter.grad is None for parameter in reasoner.parameters())
 

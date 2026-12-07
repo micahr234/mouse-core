@@ -17,6 +17,7 @@ def _filled_head(*, propagate_gradient: float) -> MLP:
         in_features=8,
         out_features=4,
         hidden_dim=8,
+        rms_norm_eps=1e-6,
         num_layers=1,
         scale=1.0,
         propagate_gradient=propagate_gradient,
@@ -67,6 +68,7 @@ def test_propagate_gradient_rejects_bad_values(bad: object) -> None:
             in_features=8,
             out_features=4,
             hidden_dim=8,
+            rms_norm_eps=1e-6,
             num_layers=1,
             propagate_gradient=bad,  # type: ignore[arg-type]
         )
@@ -111,6 +113,7 @@ def test_classification_head_accepts_propagate_gradient() -> None:
         in_features=8,
         out_features=4,
         hidden_dim=8,
+        rms_norm_eps=1e-6,
         num_layers=1,
         propagate_gradient=0.0,
     )

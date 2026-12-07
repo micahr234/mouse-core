@@ -37,7 +37,7 @@ from mouse_core.data.modality import (
     KIND_NUMERIC,
     KIND_TEXT,
     KIND_TOKEN,
-    TokenizerModalitySpec,
+    EmbeddingComponentSpec, TokenizerModalitySpec,
     _field_label,
     copy_keep_fields,
     render_text_format,
@@ -202,7 +202,7 @@ class Tokenizer:
                 limits = self.numeric_encoders.get(spec.numeric_encoder)
                 if limits != {"min": spec.fourier_min, "max": spec.fourier_max}:
                     raise ValueError("Field numeric bounds must match its selected encoder")
-            for component in spec.embeddings:
+            for component in cast(tuple[EmbeddingComponentSpec, ...], spec.embeddings):
                 if component.type == "token" and component.tokenizer not in sources:
                     raise ValueError(f"Unknown embedding tokenizer {component.tokenizer!r}")
                 if component.type == "numeric" and component.encoder not in self.numeric_encoders:
@@ -597,8 +597,8 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
         ids, tables, numbers, routes = ([-1] * additions._addition_width, [-1] * additions._addition_width,
                                          [0.] * additions._addition_width, [-1] * additions._addition_width)
         scales = [0.] * additions._addition_width
-        for j, component in enumerate(spec.embeddings):
-            value = None
+        for j, component in enumerate(cast(tuple[EmbeddingComponentSpec, ...], spec.embeddings)):
+            value: Any = None
             if component.source is not None:
                 value = {"descriptors": descriptors, "payload": row}
                 try:
@@ -614,6 +614,7 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
                     raise ValueError(f"Null embedding source {component.source}")
             scales[j] = component.scale
             if component.type == "token":
+                assert component.format is not None and component.tokenizer is not None
                 rendered = component.format.format(value=value)
                 encoded = additions._addition_encoders[component.tokenizer](rendered)
                 if len(encoded) != 1:
@@ -624,6 +625,7 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
                 ids[j], tables[j] = encoded[0], additions.tokenizer_names.index(component.tokenizer)
             else:
                 value = unwrap_scalar(value)
+                assert component.encoder is not None
                 limits = additions.numeric_encoders[component.encoder]
                 if (type(value) not in (int, float) or not math.isfinite(value)
                         or not limits["min"] <= value < limits["max"]):

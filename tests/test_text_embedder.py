@@ -1,11 +1,12 @@
 from __future__ import annotations
+
+from typing import Any, cast
 from tests._event_fixtures import encode_measurement, measurement_events
 
 """Tests for Tokenizer (fake tokenizer / embeddings, no Hub)."""
 from tests._model_helpers import simple_model
 from tests._token_batch_helpers import embed_batch
 
-from typing import Any
 
 import torch
 import torch.nn as nn
@@ -1330,4 +1331,4 @@ def test_token_field_emits_one_text_token() -> None:
 def test_frequency_count_is_not_a_constructor_setting() -> None:
     import pytest
     with pytest.raises(TypeError, match="num_frequencies"):
-        Embedding(hidden_dim=4, vocab_size=8, num_frequencies=2)
+        cast(Any, Embedding)(hidden_dim=4, vocab_size=8, num_frequencies=2)

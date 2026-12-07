@@ -1,4 +1,5 @@
 """BF16 rounding statistics, native optimizer parity, and target updates."""
+from typing import Any, cast
 import copy
 
 import pytest
@@ -6,6 +7,7 @@ import torch
 from torch import nn
 
 from mouse_core import MouseOptimizer
+from mouse_core.precision_optim import PrecisionOptimizer
 from mouse_core.polyak import polyak_update
 from mouse_core.rounding import stochastic_round_bfloat16, stochastic_round_to
 
@@ -74,8 +76,10 @@ def test_optimizer_matches_native_fp32_math_then_one_round(name, dtype):
         for p, value in zip(model.parameters(), expected):
             torch.testing.assert_close(p, value, rtol=0, atol=0)
         for p in model.parameters():
+            assert isinstance(opt.inner, PrecisionOptimizer)
             assert all(not isinstance(v, torch.Tensor) or v.dtype == torch.float32
                        for v in opt.inner.state[p].values())
+        assert isinstance(opt.inner, PrecisionOptimizer)
         assert not opt.inner._kernel.state and not opt.inner._kernel.param_groups
     # Reload preserves full moment precision, even though weights are BF16.
     other = copy.deepcopy(model)
@@ -83,7 +87,9 @@ def test_optimizer_matches_native_fp32_math_then_one_round(name, dtype):
                               stochastic_rounding=True)
     restored.load_state_dict(copy.deepcopy(opt.state_dict()))
     for p, q in zip(model.parameters(), other.parameters()):
+        assert isinstance(opt.inner, PrecisionOptimizer)
         for key, value in opt.inner.state[p].items():
+            assert isinstance(restored.inner, PrecisionOptimizer)
             torch.testing.assert_close(restored.inner.state[q][key], value, rtol=0, atol=0)
         p.grad = torch.full_like(p, .25)
         q.grad = p.grad.clone()
@@ -118,7 +124,9 @@ def test_polyak_fp32_arithmetic_exact_endpoints_and_frozen_sharing(standalone):
     source.weight.data.fill_(1.0078125)
     target.weight.data.fill_(1.)
     source.register_parameter('frozen', nn.Parameter(torch.ones(2, dtype=torch.bfloat16), requires_grad=False))
+    assert isinstance(source.frozen, nn.Parameter)
     target.register_parameter('frozen', source.frozen)
+    assert isinstance(target.frozen, nn.Parameter)
     for tau in (0., .001, .2, 1.):
         before = target.weight.detach().float().clone()
         rng = torch.random.get_rng_state()
@@ -161,11 +169,11 @@ def test_invalid_options_fail_before_updates():
     with pytest.raises(ValueError, match='stochastic_rounding'):
         MouseOptimizer(groups=groups)
     with pytest.raises(TypeError, match='polyak_stochastic_rounding'):
-        MouseOptimizer(groups=groups, polyak_stochastic_rounding=True)
+        cast(Any, MouseOptimizer)(groups=groups, polyak_stochastic_rounding=True)
     with pytest.raises(ValueError, match='fused'):
         MouseOptimizer(groups=groups, optimizer='adamw_fused', stochastic_rounding=True)
     with pytest.raises(TypeError, match='booleans'):
-        MouseOptimizer(groups=groups, stochastic_rounding=1)
+        cast(Any, MouseOptimizer)(groups=groups, stochastic_rounding=1)
 
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])

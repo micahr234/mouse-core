@@ -15,7 +15,7 @@ def test_whole_step_reuses_one_graph_for_shapes_and_learning_rates():
         return graph.forward
     parameters = [torch.nn.Parameter(torch.ones(n, 3)) for n in range(4, 24)]
     states = [torch.zeros_like(p) for p in parameters]
-    compiled = torch.compile(_rmsprop_step_, backend=backend, fullgraph=True,
+    compiled = torch.compile(_rmsprop_step_, backend=backend, fullgraph=True,  # pyright: ignore[reportCallIssue] -- upstream overload omits isolate_recompiles
                              dynamic=False, isolate_recompiles=True)
     with torch.no_grad():
         for rate in (.01, .001, 0.):
@@ -51,7 +51,7 @@ def test_whole_step_gpu_matches_reference_and_resumes(dtype, reference_device):
     ref = PrecisionOptimizer([dict(params=[p], compile=True, **o) for p, o in zip(qs, options, strict=True)],
                              name='rmsprop', options={}, dtype=dtype, stochastic_rounding=False)
     if reference_device == 'cuda':
-        single = torch.compile(_rmsprop_update_, fullgraph=True, dynamic=True,
+        single = torch.compile(_rmsprop_update_, fullgraph=True, dynamic=True,  # pyright: ignore[reportCallIssue] -- upstream overload omits isolate_recompiles
                                isolate_recompiles=True, options={"emulate_precision_casts": True})
         def per_tensor(updates):
             for p, g, s, ga, buf, options in updates:

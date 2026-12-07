@@ -19,6 +19,8 @@ class FourierFeatures(nn.Module):
     Initial expected output RMS is one for every input; the embedding container
     scales it to its token table RMS. There is no forward normalization.
     """
+    bands: torch.Tensor
+
     def __init__(self, *, hidden_dim: int):
         super().__init__()
         self.num_bands = (check_hidden_dim(hidden_dim) + 1) // 2

@@ -18,9 +18,11 @@ def test_frozen_and_empty_groups_need_no_rates_or_optimizer_state():
     inputs = torch.ones(1, 2, requires_grad=True)
     head(frozen(inputs)).sum().backward()
     optimizer.step(0)
+    assert inputs.grad is not None
     assert inputs.grad.abs().sum() > 0
     assert set(optimizer.groups) == {"head"}
     assert [g["name"] for g in optimizer.param_groups] == ["head"]
+    assert isinstance(optimizer.inner, torch.optim.Optimizer)
     assert {id(p) for p in optimizer.inner.state} == {id(p) for p in head.parameters()}
     assert all(p.grad is None for p in frozen.parameters())
     assert [entry[0] for entry in optimizer.state_dict()["groups"]] == ["head"]

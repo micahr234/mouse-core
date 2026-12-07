@@ -1,4 +1,5 @@
 """Optimizer dtype controls arithmetic as well as state storage."""
+from typing import Any, cast
 import copy
 
 import pytest
@@ -11,7 +12,7 @@ from mouse_core.rounding import stochastic_round_to, polyak_parameter_, scalar_t
 
 
 def options(name):
-    settings = dict(weight_decay=.13)
+    settings: dict[str, Any] = dict(weight_decay=.13)
     if name in ('adam', 'adamw'):
         settings.update(betas=(.7, .9), eps=.003)
     elif name == 'sgd':
@@ -103,9 +104,9 @@ def test_one_rounding_flag_controls_model_and_target_writeback():
     assert target.weight.float().mean().item() == pytest.approx(1.0001, abs=2e-5)
     for bad in (torch.float16, torch.int32, 'bfloat16'):
         with pytest.raises(ValueError, match='dtype'):
-            MouseOptimizer(groups={'x':dict(online=online, lr=.001)}, dtype=bad)
+            cast(Any, MouseOptimizer)(groups={'x':dict(online=online, lr=.001)}, dtype=bad)
     with pytest.raises(TypeError, match='polyak_stochastic_rounding'):
-        MouseOptimizer(groups={'x':dict(online=online, lr=.001)}, polyak_stochastic_rounding=True)
+        cast(Any, MouseOptimizer)(groups={'x':dict(online=online, lr=.001)}, polyak_stochastic_rounding=True)
 
 
 def test_checkpoint_rejects_different_dtype_or_rounding():

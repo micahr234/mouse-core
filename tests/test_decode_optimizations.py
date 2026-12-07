@@ -105,6 +105,7 @@ def test_autocast_decode_keeps_training_parameters_and_lora_unchanged():
     cache = model.decode_session(2, max_batch_tokens=8, cache_capacity_tokens=2 * PAGE_SIZE)
     x = torch.randn(2, 15, 32, device='cuda')
     out = cache.forward(embeds=x, lengths=[15, 7])
+    assert isinstance(out, torch.Tensor)
     for row, count in enumerate([15, 7]):
         torch.testing.assert_close(out[row, -count:], reference(model, x[row, -count:]), atol=.04, rtol=.02)
     for name, p in model.named_parameters():

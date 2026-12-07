@@ -1,7 +1,10 @@
 """Cached decoding must reject changed parameters without rescanning LoRA groups."""
+from typing import cast
 import pytest
 import torch
 from mouse_core.models import Backbone, LoRAConfig
+from mouse_core.models.lora import LoRALinear
+from transformers.models.qwen3.modeling_qwen3 import Qwen3DecoderLayer
 
 
 @pytest.mark.parametrize('operation', ['forward', 'step'])
@@ -17,7 +20,7 @@ def test_cache_rejects_changed_parameters_or_modules(change, operation):
         backbone(x, cache=cache, lengths=[1])
         if operation == 'step':
             cache.submit(0, x[0])
-        layer = backbone.model.layers[0].self_attn.q_proj
+        layer = cast(LoRALinear, cast(Qwen3DecoderLayer, backbone.model.layers[0]).self_attn.q_proj)
         if change == 'dtype':
             layer.base.weight.data = layer.base.weight.data.to(torch.float64)
         elif change == 'parameter':

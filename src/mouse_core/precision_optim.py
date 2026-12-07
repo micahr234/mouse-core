@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 import torch
+from torch.optim import _functional as functional
 
 from mouse_core.rounding import copy_update_, scalar_tensor
 
@@ -67,7 +68,6 @@ def _native_step_(updates, algorithm, dtype, stochastic_rounding, update_transfo
     Arithmetic-precision parameter values are temporaries, never cached masters.
     Native functional updates preserve the optimizer's state layout and rules.
     """
-    functional = torch.optim._functional
     for parameter, gradient, state, options in updates:
         value = parameter.to(dtype, copy=True)
         grad = gradient.to(dtype)
@@ -141,8 +141,8 @@ class PrecisionOptimizer(torch.optim.Optimizer):
         self._kernel = classes[name]([{"params": [], "lr": 0.}], **options, foreach=False)
         super().__init__(params, {**self._kernel.defaults, "compile": False})
         self._kernel.param_groups = []
-        self.gradient_transform: Callable[[torch.Tensor, torch.Tensor], None] | None = None
-        self.update_transform: Callable[[torch.Tensor, torch.Tensor], None] | None = None
+        self.gradient_transform: Callable[[torch.Tensor, torch.Tensor], object] | None = None
+        self.update_transform: Callable[[torch.Tensor, torch.Tensor], object] | None = None
         for group in self.param_groups:
             if type(group["compile"]) is not bool:
                 raise TypeError("compile must be a boolean")
@@ -241,7 +241,7 @@ class PrecisionOptimizer(torch.optim.Optimizer):
             self._apply_rmsprop_step(cuda_updates)
         if native_updates:
             if self._compiled_native_step is None:
-                self._compiled_native_step = torch.compile(
+                self._compiled_native_step = torch.compile(  # pyright: ignore[reportCallIssue] -- upstream overload omits isolate_recompiles
                     _native_step_, dynamic=False, isolate_recompiles=True,
                     options={"triton.cudagraphs": False, "emulate_precision_casts": True},
                 )
@@ -255,7 +255,7 @@ class PrecisionOptimizer(torch.optim.Optimizer):
             # Model shapes are fixed, unlike the old shared per-parameter graph.
             # Isolate each optimizer's budget. Unusual changing missing-gradient
             # patterns can fall back to eager after the standard recompile limit.
-            self._compiled_rmsprop_step = torch.compile(
+            self._compiled_rmsprop_step = torch.compile(  # pyright: ignore[reportCallIssue] -- upstream overload omits isolate_recompiles
                 _rmsprop_step_, dynamic=False, isolate_recompiles=True,
                 options={"triton.cudagraphs": False, "emulate_precision_casts": True},
             )

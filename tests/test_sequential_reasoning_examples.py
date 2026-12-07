@@ -55,6 +55,8 @@ def test_notebook_training_uses_its_selected_recurrence_and_target_depth(reasoni
     head = (ReasoningActionHeads(action_head=nn.Linear(8, 4),
                                  reasoning_control_head=nn.Linear(8, 2)) if adaptive else nn.Linear(8, 4))
     if adaptive:
+        assert isinstance(head, ReasoningActionHeads)
+        assert head.reasoning_control_head.bias is not None
         with torch.no_grad():
             head.reasoning_control_head.weight.zero_()
             head.reasoning_control_head.bias.copy_(torch.tensor([0., 12.]))
