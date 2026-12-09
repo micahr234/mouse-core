@@ -20,12 +20,12 @@ def tokenizer():
         'owners': {'type': 'vocabulary', 'tokens': ['charger_0', 'charger_1']},
     }, numeric_encoders={'clock': {'min': 0., 'max': 100.}}, input_fields=[dict(
         type='text', tokenizer='text', input_field='message', format='{message}', head_output='last',
-        embeddings=[dict(type='token', tokenizer='owners', source=['descriptors', 'owner'], format='charger_{value}'),
-                    dict(type='numeric', encoder='clock', source=['descriptors', 'time'])])])
+        embeddings=[dict(type='token', tokenizer='owners', source=['tags', 'owner'], format='charger_{value}'),
+                    dict(type='numeric', encoder='clock', source=['tags', 'time'])])])
 
 
 def event(owner=0) -> dict[str, Any]:
-    return dict(step_index=0, descriptors={'owner': owner, 'time': 25., 'custom': ['unchanged']}, payload={'message': 'hello world'})
+    return dict(step_index=0, tags={'owner': owner, 'time': 25., 'custom': ['unchanged']}, payload={'message': 'hello world'})
 
 
 def arguments(tokens):
@@ -67,19 +67,19 @@ def test_saved_spec_and_streaming_preserve_components(tmp_path):
     np.testing.assert_array_equal(a.embedding_numeric_values,b.embedding_numeric_values)
 
 
-def test_custom_descriptors_and_empty_descriptors_roundtrip():
+def test_custom_tags_and_empty_tags_roundtrip():
     log=EventLog()
-    log.append(descriptors={},payload={'x':1})
-    log.append(descriptors={'instrument':{'serial':3},'location':['roof',2]},payload={'x':2})
+    log.append(tags={},payload={'x':1})
+    log.append(tags={'instrument':{'serial':3},'location':['roof',2]},payload={'x':2})
     assert EventLog.from_dataset(log.to_store().to_dataset()).events==log.events
 
 
 def test_missing_unknown_and_out_of_bounds_are_not_silently_ignored():
     tok=tokenizer()
     for patch in ({'owner': 99}, {'time':100.}, {'time':float('nan')}):
-        item=event();item['descriptors'].update(patch)
+        item=event();item['tags'].update(patch)
         with pytest.raises(ValueError):tok(item)
-    item=event();del item['descriptors']['owner']
+    item=event();del item['tags']['owner']
     with pytest.raises(ValueError,match='Missing embedding source'):tok(item)
 
 
@@ -113,11 +113,11 @@ def test_image_tokens_and_optional_missing_context_broadcast():
         'image': ImageTokenizer(),
         'owner': {'type': 'vocabulary', 'tokens': ['charger_0']},
     }, input_fields=[dict(type='image', tokenizer='image', input_field='image', embeddings=[
-        dict(type='token', tokenizer='owner', source=['descriptors', 'owner'],
+        dict(type='token', tokenizer='owner', source=['tags', 'owner'],
              format='charger_{value}', optional=True),
     ])])
-    present = tok(dict(descriptors={'owner': 0}, payload={'image': [1, 2, 3]}))
-    absent = tok(dict(descriptors={}, payload={'image': [1, 2, 3]}))
+    present = tok(dict(tags={'owner': 0}, payload={'image': [1, 2, 3]}))
+    absent = tok(dict(tags={}, payload={'image': [1, 2, 3]}))
     assert present['token_ids'].tolist() == [1, 2, 3]
     assert present['embedding_token_ids'].tolist() == [[0], [0], [0]]
     assert absent['embedding_token_ids'].tolist() == [[-1], [-1], [-1]]
@@ -127,7 +127,7 @@ def test_additions_can_reuse_primary_tokenizer_embedding():
     tok = Tokenizer(tokenizers={'word': {'type': 'vocabulary', 'tokens': ['a', 'b']}}, input_fields=[
         dict(type='token', tokenizer='word', input_field='value', format='{value}',
              embeddings=[dict(type='token', tokenizer='word', format='a')])])
-    tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, descriptors={}, payload={'value': 'a'})]])
+    tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, tags={}, payload={'value': 'a'})]])
     embedding = Embedding(vocab_size=2, hidden_dim=4)
     result = embedding(**arguments(tokens))
     torch.testing.assert_close(result, 2 * embedding.embed_tokens(torch.tensor([0])))
@@ -136,17 +136,17 @@ def test_additions_can_reuse_primary_tokenizer_embedding():
     torch.testing.assert_close(embedding.embed_tokens.weight.grad[0], torch.full((4,), 2.))
 
 
-def test_environment_writer_preserves_dataset_descriptors_as_owned_snapshots():
+def test_environment_writer_preserves_dataset_tags_as_owned_snapshots():
     from mouse_core.data import record_environment_output
     context = {'time': 12.125, 'instrument': {'serial': 'A'}}
     log = EventLog()
     rows = record_environment_output(
-        log, descriptors=context, episode_index=0, step_index=0,
+        log, tags=context, episode_index=0, step_index=0,
         payload={'observation': 2, 'reward': 0., 'terminated': False, 'truncated': False})
     context['instrument']['serial'] = 'changed'
-    assert [r['descriptors']['role'] for r in rows] == ['observation', 'reward', 'lifecycle']
-    assert all(r['descriptors']['time'] == 12.125 for r in rows)
-    assert all(r['descriptors']['instrument'] == {'serial': 'A'} for r in log.events)
+    assert [r['tags']['role'] for r in rows] == ['observation', 'reward', 'lifecycle']
+    assert all(r['tags']['time'] == 12.125 for r in rows)
+    assert all(r['tags']['instrument'] == {'serial': 'A'} for r in log.events)
 
 
 @pytest.mark.parametrize("numeric_scale", [0., 2.])
@@ -186,7 +186,7 @@ def test_field_type_is_explicit_and_broadcast_to_all_content_tokens():
         dict(type='text', tokenizer='text', input_field='typed', format='{typed}', embeddings=[
             dict(type='token', tokenizer='types', format='message', scale=.5)]),
         dict(type='text', tokenizer='text', input_field='plain', format='{plain}')])
-    encoded = tok(dict(descriptors={}, payload={'typed': 'hello world', 'plain': 'hello world'}))
+    encoded = tok(dict(tags={}, payload={'typed': 'hello world', 'plain': 'hello world'}))
     assert encoded['token_ids'].tolist() == [1, 2, 1, 2]
     assert encoded['embedding_token_ids'].tolist() == [[0], [0], [-1], [-1]]
     assert encoded['embedding_scales'].tolist() == [[.5], [.5], [0.], [0.]]
@@ -196,7 +196,7 @@ def test_single_table_addition_scale_and_no_forward_normalization():
     tok = Tokenizer(tokenizers={'word': {'type': 'vocabulary', 'tokens': ['a']}}, input_fields=[
         dict(type='token', tokenizer='word', input_field='value', format='{value}', embeddings=[
             dict(type='token', tokenizer='word', format='a', scale=.25)])])
-    tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, descriptors={}, payload={'value':'a'})]])
+    tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, tags={}, payload={'value':'a'})]])
     embedding = Embedding(vocab_size=1, hidden_dim=8, init_rms=.02)
     torch.testing.assert_close(embedding(**arguments(tokens)), 1.25 * embedding.embed_tokens(tokens['token_ids']))
     for scales in (torch.tensor([[float('nan')]]), torch.tensor([[-1.]]), torch.ones(1, 2)):
@@ -250,7 +250,7 @@ def test_numeric_notebook_identity_migration_preserves_values_and_gradients(numb
     rows = []
     for i, field in enumerate(fields):
         low, high = field['fourier_min'], field['fourier_max']
-        rows.append(dict(step_index=i, descriptors=field['descriptors'],
+        rows.append(dict(step_index=i, tags=field['tags'],
                          payload={field['input_field']: low + .37 * (high-low)}))
     new_tokens, _ = new_tok.pack_rows(rows=[rows])
     old_tokens, _ = old_tok.pack_rows(rows=[rows])
@@ -277,7 +277,7 @@ def test_numeric_notebook_identity_migration_preserves_values_and_gradients(numb
 def test_numeric_input_without_identity_has_no_categorical_embedding(multi):
     tok = Tokenizer(tokenizers={'text': {'type':'vocabulary', 'tokens':['unused']}}, input_fields=[
         dict(type='numeric', input_field='value', numeric_field='value', fourier_min=-1., fourier_max=1.)])
-    tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, descriptors={}, payload={'value':0.})]])
+    tokens, _ = tok.pack_rows(rows=[[dict(step_index=0, tags={}, payload={'value':0.})]])
     kwargs: dict[str, Any] = dict(numeric_field_names=tok.numeric_field_names, numeric_encoding="fourier")
     if multi:
         model = MultiEmbedding(embeddings={'text': Embedding(vocab_size=1, hidden_dim=8)}, **kwargs)

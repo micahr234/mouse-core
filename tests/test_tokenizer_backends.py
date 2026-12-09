@@ -32,22 +32,22 @@ def configured(*, wrapper=False):
 
     return Tokenizer(tokenizers={'text': source(), 'other': source(), 'image': lambda value: value},
                     input_fields=[
-        dict(descriptors={'role': "sensor"}, type='text', tokenizer='text', input_field='_episode_start', format='prefix'),
-        dict(type='text', tokenizer='other', descriptors={'role': 'action'}, input_field='action',
+        dict(tags={'role': "sensor"}, type='text', tokenizer='text', input_field='_episode_start', format='prefix'),
+        dict(type='text', tokenizer='other', tags={'role': 'action'}, input_field='action',
               format="{(['obs', 'action'])[action]}"),
-        dict(type='text', tokenizer='text', descriptors={'role': 'sensor'}, input_field='text', format='{text}'),
-        dict(descriptors={'role': "sensor"}, type="token", tokenizer='text', input_field='number', numeric_field='number', format='reward',
+        dict(type='text', tokenizer='text', tags={'role': 'sensor'}, input_field='text', format='{text}'),
+        dict(tags={'role': "sensor"}, type="token", tokenizer='text', input_field='number', numeric_field='number', format='reward',
              fourier_min=0., fourier_max=2.),
-        dict(descriptors={'role': "sensor"}, type='token', tokenizer='text', input_field='request', format='<readout>',
+        dict(tags={'role': "sensor"}, type='token', tokenizer='text', input_field='request', format='<readout>',
              special=True, head_output="all"),
-        dict(descriptors={'role': "sensor"}, type='image', tokenizer='image', input_field='image'),
+        dict(tags={'role': "sensor"}, type='image', tokenizer='image', input_field='image'),
     ], objective_fields=[dict(input_field='action', missing_value=None)])
 
 
 def events():
     return [event for step in range(3) for event in (
-        dict(descriptors={'role': 'action'}, step_index=step, payload={'action': step % 2}),
-        dict(descriptors={'role': 'sensor'}, step_index=step,
+        dict(tags={'role': 'action'}, step_index=step, payload={'action': step % 2}),
+        dict(tags={'role': 'sensor'}, step_index=step,
              payload={**({'_episode_start': True} if step == 0 else {}), 'text': 'obs', 'number': step / 2, 'request': True, 'image': [7, 8]}),
     )]
 
@@ -97,14 +97,14 @@ def test_mergeable_fields_and_events_remain_separate_and_ordered():
     source = bpe_backend()
     assert source('ab', add_special_tokens=False)['input_ids'] == [3]
     tok = Tokenizer(tokenizers={'text': source}, input_fields=[
-        dict(descriptors={'role': "sensor"}, type='text', input_field='first', format='{first}'),
-        dict(descriptors={'role': "sensor"}, type='text', input_field='second', format='{second}'),
+        dict(tags={'role': "sensor"}, type='text', input_field='first', format='{first}'),
+        dict(tags={'role': "sensor"}, type='text', input_field='second', format='{second}'),
     ])
     steps = tok.encode([
-        dict(descriptors={'role': 'sensor'}, step_index=0, payload={'second': 'b', 'first': 'a'}),
-        dict(descriptors={'role': 'sensor'}, step_index=0, payload={'first': 'a'}),
-        dict(descriptors={'role': 'sensor'}, step_index=0, payload={'second': 'b'}),
-        dict(descriptors={'role': 'sensor'}, step_index=1, payload={'first': 'ab'}),
+        dict(tags={'role': 'sensor'}, step_index=0, payload={'second': 'b', 'first': 'a'}),
+        dict(tags={'role': 'sensor'}, step_index=0, payload={'first': 'a'}),
+        dict(tags={'role': 'sensor'}, step_index=0, payload={'second': 'b'}),
+        dict(tags={'role': 'sensor'}, step_index=1, payload={'first': 'ab'}),
     ])
     assert [step.token_ids.tolist() for step in steps] == [[1, 2, 1, 2], [3]]
 
@@ -117,9 +117,9 @@ def test_custom_stateful_callable_runs_in_field_and_event_order():
         return {'input_ids': [len(calls)]}
 
     tok = Tokenizer(tokenizers={'custom': source}, input_fields=[
-        dict(descriptors={'role': "sensor"}, type='text', format='first'), dict(descriptors={'role': "sensor"}, type='text', format='second')])
-    steps = tok.encode([dict(descriptors={'role': 'sensor'}, step_index=0, payload={}),
-                        dict(descriptors={'role': 'sensor'}, step_index=0, payload={})])
+        dict(tags={'role': "sensor"}, type='text', format='first'), dict(tags={'role': "sensor"}, type='text', format='second')])
+    steps = tok.encode([dict(tags={'role': 'sensor'}, step_index=0, payload={}),
+                        dict(tags={'role': 'sensor'}, step_index=0, payload={})])
     assert calls == ['first', 'second', 'first', 'second']
     assert steps[0].token_ids.tolist() == [1, 2, 3, 4]
 
@@ -139,8 +139,8 @@ def test_hf_overrides_and_input_mode_hooks_are_honored(method):
     custom_type = type('CustomBackend', (PreTrainedTokenizerFast,), {method: override})
     source = custom_type(tokenizer_object=backend().backend_tokenizer, unk_token='[UNK]')
     tok = Tokenizer(tokenizers={'text': source}, input_fields=[
-        dict(descriptors={'role': "sensor"}, type='text', format='obs'), dict(descriptors={'role': "sensor"}, type='text', format='action')])
-    assert tok(dict(descriptors={'role': 'sensor'}, payload={}))['token_ids'].tolist() == [1, 2]
+        dict(tags={'role': "sensor"}, type='text', format='obs'), dict(tags={'role': "sensor"}, type='text', format='action')])
+    assert tok(dict(tags={'role': 'sensor'}, payload={}))['token_ids'].tolist() == [1, 2]
     assert calls == [method, method]
 
 
@@ -152,11 +152,11 @@ def test_callback_backend_changes_take_effect_between_fields():
         return 'new-word'
 
     tok = Tokenizer(tokenizers={'text': source}, input_fields=[
-        dict(descriptors={'role': "sensor"}, type='text', format='new-word'),
-        dict(descriptors={'role': "sensor"}, type='text', format=add_word),
+        dict(tags={'role': "sensor"}, type='text', format='new-word'),
+        dict(tags={'role': "sensor"}, type='text', format=add_word),
     ])
-    assert tok(dict(descriptors={'role': 'sensor'}, payload={}))['token_ids'].tolist() == [0, 5]
-    assert tok(dict(descriptors={'role': 'sensor'}, payload={}))['token_ids'].tolist() == [5, 5]
+    assert tok(dict(tags={'role': 'sensor'}, payload={}))['token_ids'].tolist() == [0, 5]
+    assert tok(dict(tags={'role': 'sensor'}, payload={}))['token_ids'].tolist() == [5, 5]
 
 
 @pytest.mark.parametrize('setting', ['padding', 'truncation', 'split_special', 'native_split_special'])
@@ -165,7 +165,7 @@ def test_native_setting_mismatches_use_hf_wrapper(monkeypatch, setting):
     source.backend_tokenizer.pre_tokenizer = Whitespace()
     source.add_tokens(['<special>'], special_tokens=True)
     tok = Tokenizer(tokenizers={'text': source}, input_fields=[
-        dict(descriptors={'role': "sensor"}, type='text', format='obs action <special>')])
+        dict(tags={'role': "sensor"}, type='text', format='obs action <special>')])
     native = source.backend_tokenizer
     if setting == 'padding':
         native.enable_padding(length=8, pad_id=0, pad_token='[UNK]')
@@ -186,7 +186,7 @@ def test_native_setting_mismatches_use_hf_wrapper(monkeypatch, setting):
 
     monkeypatch.setattr(module, '_tokenize_ids', track)
     for _ in range(2):
-        assert tok(dict(descriptors={'role': 'sensor'}, payload={}))['token_ids'].tolist() == expected
+        assert tok(dict(tags={'role': 'sensor'}, payload={}))['token_ids'].tolist() == expected
     assert calls == ['obs action <special>']
     assert native.padding is native.truncation is None
     assert native.encode_special_tokens == source.split_special_tokens
@@ -194,8 +194,8 @@ def test_native_setting_mismatches_use_hf_wrapper(monkeypatch, setting):
 
 def test_native_bpe_dropout_changes_are_immediate():
     source = bpe_backend()
-    tok = Tokenizer(tokenizers={'text': source}, input_fields=[dict(descriptors={'role': "sensor"}, type='text', format='ab')])
-    event = dict(descriptors={'role': 'sensor'}, payload={})
+    tok = Tokenizer(tokenizers={'text': source}, input_fields=[dict(tags={'role': "sensor"}, type='text', format='ab')])
+    event = dict(tags={'role': 'sensor'}, payload={})
     assert tok(event)['token_ids'].tolist() == [3]
     source.backend_tokenizer.model.dropout = 1.0
     assert tok(event)['token_ids'].tolist() == [1, 2]
@@ -212,7 +212,7 @@ def test_multiple_backends_copy_and_config_roundtrip(tmp_path):
     save_tokenizer(tokenizer=tok, path=tmp_path)
     restored = load_tokenizer(repo_id_or_path=str(tmp_path), tokenizers=tok.tokenizers)
     assert_steps_equal(restored.encode(events()), expected)
-    event = dict(descriptors={'role': 'sensor'}, payload={'text': 'new-word'})
+    event = dict(tags={'role': 'sensor'}, payload={'text': 'new-word'})
     assert tok(event)['token_ids'].tolist() == [0]
     tok.tokenizers['text'].add_tokens(['new-word'])
     assert tok(event)['token_ids'].tolist() == [6]

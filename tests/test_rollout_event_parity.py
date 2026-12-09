@@ -31,10 +31,10 @@ def assert_matching_events_and_tokens(reference, actual, *, behavior_labels=Fals
                                      tokenizer_filename='02_train_offline_dqn.ipynb'):
     # Policy probabilities are agent-owned training labels, not environment data.
     events = actual.events
-    assert all(event['descriptors']['role'] in ('lifecycle', 'request', 'action', 'observation', 'reward')
+    assert all(event['tags']['role'] in ('lifecycle', 'request', 'action', 'observation', 'reward')
                for event in events)
     for event in events:
-        if event['descriptors']['role'] == 'action' and behavior_labels:
+        if event['tags']['role'] == 'action' and behavior_labels:
             assert event['payload'].pop('_old_log_prob') == -.5
     assert events == reference.events
     tok = _notebook_transform('02_train_offline_dqn.ipynb', tokenizer_only=True)

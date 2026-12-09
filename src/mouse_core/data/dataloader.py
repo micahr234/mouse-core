@@ -280,8 +280,8 @@ def _decoded_events(ds, start, end, index_field):
         if not isinstance(payload, dict):
             raise ValueError(f"Event {offset} payload must be a JSON object")
         event["payload"] = payload
-        from mouse_core.data.events import _descriptors
-        event["descriptors"] = _descriptors(json.loads(event["descriptors"]))
+        from mouse_core.data.events import _tags
+        event["tags"] = _tags(json.loads(event["tags"]))
     return events
 
 
@@ -556,8 +556,8 @@ class DataLoader:
             raise TypeError("sample_ranges must be callable")
         if sample_eligible is not None and not callable(sample_eligible):
             raise TypeError("sample_eligible must be callable")
-        if index_field in ('descriptors', "payload"):
-            raise ValueError("index_field cannot overwrite descriptors or payload")
+        if index_field in ('tags', "payload"):
+            raise ValueError("index_field cannot overwrite tags or payload")
         if prefetch < 1:
             raise ValueError(f"prefetch must be >= 1, got {prefetch}.")
         if weights is not None:

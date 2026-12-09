@@ -39,7 +39,7 @@ def source(count=6):
     store = Datastore()
     for episode in range(2):
         for i in range(count):
-            store.append(data=dict(descriptors={'role': 'sensor'}, payload={'episode_index': episode,
+            store.append(data=dict(tags={'role': 'sensor'}, payload={'episode_index': episode,
                                    'event_index': i, 'task_id': 'same-task',
                                    'sensor': i, 'timestamp': str(100-i)}))
     return store
@@ -53,7 +53,7 @@ class EncodeSample:
         # This protocol deliberately has neither environment outputs nor
         # action-request fields. The loader must not try to replay it.
         self.seen.append(events)
-        assert {e['descriptors']['role'] for e in events} == {'sensor'}
+        assert {e['tags']['role'] for e in events} == {'sensor'}
         assert [e['payload']['event_index'] for e in events] == list(range(len(events)))
         assert len({e['payload']['episode_index'] for e in events}) == 1
         return [StepTokens(token_ids=np.array([1,2]), numeric_values=np.zeros(2),
@@ -104,7 +104,7 @@ def test_per_event_weights_use_source_counts():
         np.testing.assert_allclose(loader._probs, [1/3,2/3])
 
 
-@pytest.mark.parametrize('field', ['descriptors', 'payload'])
+@pytest.mark.parametrize('field', ['tags', 'payload'])
 def test_loader_index_position_cannot_overwrite_source_fields(field):
     with pytest.raises(ValueError, match='index_field cannot overwrite'):
         DataLoader(stores=source(), events_budget=6,
@@ -161,7 +161,7 @@ def _offline_sample_ranges(filename):
 def _repeated_tasks_with_unfinished_tail():
     log = EventLog()
     for episode in range(2):
-        log.event(descriptors={'role': 'lifecycle'}, episode_index=episode, payload={
+        log.event(tags={'role': 'lifecycle'}, episode_index=episode, payload={
             'episode_start': True,
         })
         record_environment_output(log,  episode_index=episode, payload={
@@ -171,9 +171,9 @@ def _repeated_tasks_with_unfinished_tail():
             'truncated': False,
             "action_requested": True,
         })
-        log.event(descriptors={'role': 'lifecycle'}, episode_index=episode, payload={
+        log.event(tags={'role': 'lifecycle'}, episode_index=episode, payload={
         })
-        log.event(descriptors={'role': 'action'}, episode_index=episode, payload={
+        log.event(tags={'role': 'action'}, episode_index=episode, payload={
             'action': 0,
         })
         record_environment_output(log,  episode_index=episode, payload={
@@ -184,7 +184,7 @@ def _repeated_tasks_with_unfinished_tail():
             'terminated': False,
             'truncated': False,
         })
-        log.event(descriptors={'role': 'lifecycle'}, episode_index=episode, payload={
+        log.event(tags={'role': 'lifecycle'}, episode_index=episode, payload={
         })
         record_environment_output(log,  episode_index=episode, payload={
             'observation': 2,
@@ -193,9 +193,9 @@ def _repeated_tasks_with_unfinished_tail():
             'truncated': False,
             "action_requested": True,
         })
-        log.event(descriptors={'role': 'lifecycle'}, episode_index=episode, payload={
+        log.event(tags={'role': 'lifecycle'}, episode_index=episode, payload={
         })
-        log.event(descriptors={'role': 'action'}, episode_index=episode, payload={
+        log.event(tags={'role': 'action'}, episode_index=episode, payload={
             'action': 1,
         })
         record_environment_output(log,  episode_index=episode, payload={
@@ -206,7 +206,7 @@ def _repeated_tasks_with_unfinished_tail():
             'terminated': episode == 0,
             'truncated': episode == 1,
         })
-    log.event(descriptors={'role': 'lifecycle'}, episode_index=2, payload={
+    log.event(tags={'role': 'lifecycle'}, episode_index=2, payload={
         'episode_start': True,
     })
     record_environment_output(log,  episode_index=2, payload={
@@ -216,9 +216,9 @@ def _repeated_tasks_with_unfinished_tail():
         'truncated': False,
         "action_requested": True,
     })
-    log.event(descriptors={'role': 'lifecycle'}, episode_index=2, payload={
+    log.event(tags={'role': 'lifecycle'}, episode_index=2, payload={
     })
-    log.event(descriptors={'role': 'action'}, episode_index=2, payload={
+    log.event(tags={'role': 'action'}, episode_index=2, payload={
         'action': 0,
     })
     record_environment_output(log,  episode_index=2, payload={
@@ -228,9 +228,9 @@ def _repeated_tasks_with_unfinished_tail():
         'truncated': False,
         "action_requested": True,
     })
-    log.event(descriptors={'role': 'lifecycle'}, episode_index=2, payload={
+    log.event(tags={'role': 'lifecycle'}, episode_index=2, payload={
     })
-    log.event(descriptors={'role': 'action'}, episode_index=2, payload={
+    log.event(tags={'role': 'action'}, episode_index=2, payload={
         'action': 1,
     })
     store = Datastore()
@@ -239,7 +239,7 @@ def _repeated_tasks_with_unfinished_tail():
     for event in events:
         if event['episode_index'] != episode:
             episode, step = event['episode_index'], -1
-        if event['descriptors']['role'] == 'lifecycle' and not (
+        if event['tags']['role'] == 'lifecycle' and not (
                 {'terminated', 'truncated'} & event['payload'].keys()):
             step += 1
         event['step_index'] = step
@@ -304,8 +304,8 @@ def test_offline_examples_sample_complete_tasks_and_preserve_unfinished_events(f
         assert last['terminated'] or last['truncated']
         assert len(events) == 22
     assert store[:] == original
-    assert [json.loads(event['descriptors'])['role'] for event in store[-6:]] == ['observation', 'reward', 'request', 'lifecycle', 'lifecycle', 'action']
-    assert json.loads(next(e['payload'] for e in reversed(store[:]) if json.loads(e['descriptors'])['role'] == 'reward'))['reward'] == 99.
+    assert [json.loads(event['tags'])['role'] for event in store[-6:]] == ['observation', 'reward', 'request', 'lifecycle', 'lifecycle', 'action']
+    assert json.loads(next(e['payload'] for e in reversed(store[:]) if json.loads(e['tags'])['role'] == 'reward'))['reward'] == 99.
 
     partial = Datastore()
     partial.from_dataset(ds=store.to_dataset().select(range(44, 51)))

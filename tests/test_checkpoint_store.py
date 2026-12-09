@@ -128,7 +128,7 @@ def test_learned_vocabulary_and_weights_reload_without_external_tokenizer(tmp_pa
     store = CheckpointStore(tmp_path / 'run')
     snapshot = store.save(step=0, model=model, tokenizer=tokenizer)
     restored_tokenizer = load_checkpoint_tokenizer(snapshot)
-    assert restored_tokenizer({'descriptors': {'role': 'observation'}, 'payload': {'query': 'other'}})['token_ids'].tolist() == [1]
+    assert restored_tokenizer({'tags': {'role': 'observation'}, 'payload': {'query': 'other'}})['token_ids'].tolist() == [1]
     restored = MultiEmbedding(embeddings={'reasoning': Embedding(vocab_size=2, hidden_dim=8)})
     load_checkpoint(snapshot, model=restored)
     torch.testing.assert_close(restored.embeddings['reasoning'].embed_tokens.weight,

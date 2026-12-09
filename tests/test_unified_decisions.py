@@ -24,7 +24,7 @@ def tokenizer(readout):
 
 
 def events():
-    return [dict(descriptors={'role': 'observation'}, step_index=i, episode_index=0, payload=payload) for i,payload in enumerate([
+    return [dict(tags={'role': 'observation'}, step_index=i, episode_index=0, payload=payload) for i,payload in enumerate([
         {'observation':'2 3', 'query':'4 5 6'}, {'observation':'7', 'query':'4 5 6', 'action':1}])]
 
 @pytest.mark.parametrize('readout,heads', [('none',[]),('last',[4,8]),('all',[2,3,4,6,7,8])])
@@ -44,12 +44,12 @@ def test_symbolic_vocabulary_roundtrips_without_text_tokenizer_or_vocab_changes(
     restored=load_tokenizer(repo_id_or_path=str(tmp_path),tokenizers={'text':Digits()})
     assert isinstance(restored.tokenizers['reasoning'],VocabularyTokenizer)
     assert restored.tokenizers['reasoning'].get_vocab()=={'think':0,'other':1}
-    event=dict(descriptors={'role': 'observation'},payload={'latent':'other'})
+    event=dict(tags={'role': 'observation'},payload={'latent':'other'})
     result=restored(event)
     assert result['token_ids'].tolist()==[1]
     assert result['tokenizer_ids'].tolist()==[0]
     with pytest.raises(ValueError,match='Unknown symbolic'):
-        restored(dict(descriptors={'role': 'observation'},payload={'latent':'missing'}))
+        restored(dict(tags={'role': 'observation'},payload={'latent':'missing'}))
     with pytest.raises(TypeError,match='autoregressive'):
         Tokenizer(tokenizers={'text':Digits()}, input_fields=[dict(type='token',format='9',autoregressive=True)])
 
@@ -85,7 +85,7 @@ def test_text_reasoning_uses_final_boundary_and_replays_prior_generated_history(
 
 def test_distinct_learned_inputs_are_live_in_online_and_target_replay():
     tok=tokenizer('last')
-    rows=[dict(descriptors={'role': 'observation'},step_index=i,payload={'observation':'2','latent':name})
+    rows=[dict(tags={'role': 'observation'},step_index=i,payload={'observation':'2','latent':name})
           for i,name in enumerate(['think','other'])]
     inputs,_=pack_token_batch(steps=tok.encode(rows))
     embedding=MultiEmbedding(embeddings={'text':Embedding(vocab_size=10,hidden_dim=8),

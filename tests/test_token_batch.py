@@ -18,8 +18,8 @@ from tests._token_batch_helpers import IntIdTokenizer
 def _tok(**kwargs) -> Tokenizer:
     return Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -63,11 +63,11 @@ def test_tokenizer_pack_rows_all_empty_keeps_batch_slots() -> None:
 
 def test_sparse_inference_inputs_and_strict_training_labels():
     tok = Tokenizer(input_fields=[
-        dict(type='text', descriptors={'role': 'observation'}, input_field='observation', format='{observation}'),
-        dict(type='token', descriptors={'role': 'observation'}, format='4', head_output="all"),
+        dict(type='text', tags={'role': 'observation'}, input_field='observation', format='{observation}'),
+        dict(type='token', tags={'role': 'observation'}, format='4', head_output="all"),
     ], objective_fields=[dict(input_field='advantage')], tokenizers={"default": IntIdTokenizer()})
     log = EventLog()
-    log.event(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0, payload={
+    log.event(tags={'role': 'lifecycle'}, episode_index=0, step_index=0, payload={
         'episode_start': True,
     })
     record_environment_output(log,  episode_index=0, step_index=0, payload={
@@ -89,7 +89,7 @@ def test_sparse_inference_inputs_and_strict_training_labels():
     assert training.objective_fields['advantage'] == 1.5
     assert 'advantage' not in row
     missing_log = EventLog()
-    missing_log.event(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0, payload={
+    missing_log.event(tags={'role': 'lifecycle'}, episode_index=0, step_index=0, payload={
         'episode_start': True,
     })
     record_environment_output(missing_log,  episode_index=0, step_index=0, payload={
@@ -103,11 +103,11 @@ def test_sparse_inference_inputs_and_strict_training_labels():
 
 @pytest.mark.parametrize('provider', ['observation', 'action'])
 def test_event_tokenizer_groups_repeated_providers_by_marker(provider):
-    tok = Tokenizer(input_fields=[dict(type='text', descriptors={'role': provider}, input_field='value', format='{value}'),
-                                          dict(type='token', descriptors={'role': provider}, format='4', head_output="all")], tokenizers={"default": IntIdTokenizer()})
+    tok = Tokenizer(input_fields=[dict(type='text', tags={'role': provider}, input_field='value', format='{value}'),
+                                          dict(type='token', tags={'role': provider}, format='4', head_output="all")], tokenizers={"default": IntIdTokenizer()})
     log = EventLog()
     for step, value in [(0, 1), (0, 2), (1, 3)]:
-        log.event(descriptors={'role': provider}, episode_index=0, step_index=step, payload={'value': value})
+        log.event(tags={'role': provider}, episode_index=0, step_index=step, payload={'value': value})
     steps = tok.encode(log)
     assert [step.token_ids.tolist() for step in steps] == [[1, 4, 2, 4], [3, 4]]
 
@@ -138,8 +138,8 @@ def test_objective_column_stays_int_when_all_steps_are_int() -> None:
 def test_objective_vector_column_promotes_dtype() -> None:
     tok = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -161,8 +161,8 @@ def test_objective_ragged_float_vectors_pad_with_neg_inf() -> None:
     """Shorter rows are padded with -inf (the nonexistent-action sentinel), not 0."""
     tok = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -186,8 +186,8 @@ def test_objective_ragged_int_vectors_raise() -> None:
     """Integer columns have no padding sentinel, so ragged shapes are an error."""
     tok = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -207,8 +207,8 @@ def test_objective_ragged_int_vectors_raise() -> None:
 def test_objective_mixed_rank_raises() -> None:
     tok = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",

@@ -84,7 +84,7 @@ def environment_episode_ranges(events, *, protocol: EnvironmentProtocol = _DEFAU
         end = index + 1
         marker = _headers(event)["episode_index"]
         payload = event["payload"]
-        is_start = event['descriptors']['role'] == "lifecycle" and payload.get(protocol.episode_start, False)
+        is_start = event['tags']['role'] == "lifecycle" and payload.get(protocol.episode_start, False)
         if marker != episode:
             if episode is not None:
                 if not ended:
@@ -100,11 +100,11 @@ def environment_episode_ranges(events, *, protocol: EnvironmentProtocol = _DEFAU
             raise ValueError("Events cannot follow the final result within an episode")
         elif is_start:
             raise ValueError("An episode index cannot contain multiple episode starts")
-        if event['descriptors']['role'] == "lifecycle":
+        if event['tags']['role'] == "lifecycle":
             _validate_lifecycle_payload(payload, protocol=protocol)
-        if event['descriptors']['role'] == "observation":
+        if event['tags']['role'] == "observation":
             _validate_environment_payload(payload, protocol=protocol)
-        if event['descriptors']['role'] == "lifecycle":
+        if event['tags']['role'] == "lifecycle":
             ended = payload.get(protocol.terminated, False) or payload.get(protocol.truncated, False)
     if ended:
         yield start, end
@@ -119,7 +119,7 @@ def environment_episode_is_complete(events, *, protocol: EnvironmentProtocol = _
     if not len(events):
         return False
     event = events[-1]
-    if event['descriptors']['role'] != "lifecycle":
+    if event['tags']['role'] != "lifecycle":
         return False
     payload = event["payload"]
     if isinstance(payload, str):

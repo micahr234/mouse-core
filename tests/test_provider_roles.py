@@ -23,7 +23,7 @@ def episode(*, indexed=True, ending='terminated'):
     ]
     log = EventLog()
     for step, role, payload in rows:
-        log.append(descriptors={'role': role}, payload=payload, episode_index=0, **({'step_index': step} if indexed else {}))
+        log.append(tags={'role': role}, payload=payload, episode_index=0, **({'step_index': step} if indexed else {}))
     return log
 
 
@@ -36,7 +36,7 @@ def test_request_never_replaces_executed_action(indexed, ending):
     row = expected[-1]
     assert row['action'] == 0
     assert 'predictions' not in row
-    assert before[3]['descriptors']['role'] == 'request'
+    assert before[3]['tags']['role'] == 'request'
     assert before[3]['payload'] == {'action_requested': True}
     assert 'confidence' not in row
     assert row['reward'] == 4. and row[ending] is True
@@ -61,13 +61,13 @@ def test_request_never_replaces_executed_action(indexed, ending):
 ])
 def test_cross_role_fields_and_old_provider_names_are_rejected(role, payload):
     rows = episode().events
-    rows.insert(6, dict(descriptors={'role': role}, payload=payload, episode_index=0, step_index=1))
+    rows.insert(6, dict(tags={'role': role}, payload=payload, episode_index=0, step_index=1))
     with pytest.raises(ValueError):
         validate_environment_events(rows)
 
 
 def test_a_request_requires_an_executed_action():
-    rows = [r for r in episode() if r['descriptors']['role'] != 'action']
+    rows = [r for r in episode() if r['tags']['role'] != 'action']
     with pytest.raises(ValueError, match='exactly one executed action'):
         validate_environment_events(rows)
 
@@ -75,10 +75,10 @@ def test_a_request_requires_an_executed_action():
 def test_unindexed_custom_protocol_groups_reward_and_request_with_its_observation():
     protocol = EnvironmentProtocol(episode_start='start', terminated='done', truncated='limit')
     log = EventLog()
-    log.event(descriptors={'role': 'lifecycle'}, payload={'start': True}, episode_index=0)
+    log.event(tags={'role': 'lifecycle'}, payload={'start': True}, episode_index=0)
     record_environment_output(log, episode_index=0, protocol=protocol,
                               payload={'observation': 0, 'reward': 0., 'action_requested': True})
-    log.event(descriptors={'role': 'action'}, episode_index=0, payload={'action': 1})
+    log.event(tags={'role': 'action'}, episode_index=0, payload={'action': 1})
     record_environment_output(log, episode_index=0, protocol=protocol,
                               payload={'observation': 1, 'reward': 2., 'done': True})
     validate_environment_events(log, protocol=protocol, require_complete=True)
@@ -89,7 +89,7 @@ def test_unindexed_custom_protocol_groups_reward_and_request_with_its_observatio
 
 def test_unindexed_empty_passive_observation_starts_a_new_step():
     log = EventLog()
-    log.event(descriptors={'role': 'lifecycle'}, episode_index=0, payload={'episode_start': True})
+    log.event(tags={'role': 'lifecycle'}, episode_index=0, payload={'episode_start': True})
     record_environment_output(log, episode_index=0, payload={'observation': 1})
     record_environment_output(log, episode_index=0, payload={'terminated': True})
     rows = list(environment_decisions(log))
@@ -100,32 +100,32 @@ def test_unindexed_empty_passive_observation_starts_a_new_step():
 
 @pytest.mark.parametrize('reward', [None, 0., 2.])
 @pytest.mark.parametrize('requested', [None, False, True])
-def test_output_writer_separates_requests_and_preserves_descriptors(reward, requested):
+def test_output_writer_separates_requests_and_preserves_tags(reward, requested):
     log = EventLog()
-    log.event(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0,
+    log.event(tags={'role': 'lifecycle'}, episode_index=0, step_index=0,
               payload={'episode_start': True})
     payload = {'observation': 7}
     if reward is not None:
         payload['reward'] = reward
     if requested is not None:
         payload['action_requested'] = requested
-    descriptors = {'time': 1.25, 'stream': 'lake'}
+    tags = {'time': 1.25, 'stream': 'lake'}
     rows = record_environment_output(log, episode_index=0, step_index=0,
-                                     descriptors=descriptors, payload=payload)
+                                     tags=tags, payload=payload)
     roles = ['observation'] + ([] if reward is None else ['reward'])
     if requested is not None:
         roles.append('request')
-    assert [r['descriptors']['role'] for r in rows] == roles
+    assert [r['tags']['role'] for r in rows] == roles
     assert rows[0]['payload'] == {'observation': 7}
     if requested is not None:
         assert rows[-1]['payload'] == {'action_requested': requested}
-    assert all(r['descriptors'] == {**descriptors, 'role': role}
+    assert all(r['tags'] == {**tags, 'role': role}
                for r, role in zip(rows, roles, strict=True))
     for source in (log, log.to_dataset(), log.to_store()[:]):
         row, = environment_decisions(source)
         assert row.get('action_requested') is requested
         assert row['observation'] == 7
-    assert descriptors == {'time': 1.25, 'stream': 'lake'}
+    assert tags == {'time': 1.25, 'stream': 'lake'}
     assert payload.get('action_requested') is requested
 
 
@@ -141,6 +141,6 @@ def test_requests_have_a_causal_position_in_the_step(mutation):
         rows.append({**request, 'step_index': 1})
     else:
         rows.insert(4, dict(episode_index=0, step_index=0,
-                           descriptors={'role': 'reward'}, payload={'reward': 1.}))
+                           tags={'role': 'reward'}, payload={'reward': 1.}))
     with pytest.raises(ValueError):
         validate_environment_events(rows)

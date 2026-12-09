@@ -400,7 +400,7 @@ Latent reasoning starts from the normal text tokenizer's newline, just like DQN:
 
 ```python
 tokenizers = {"text": text_tokenizer}
-field = {"type": "token", "tokenizer": "text", "descriptors": {"role": "request"},
+field = {"type": "token", "tokenizer": "text", "tags": {"role": "request"},
          "input_field": "action_requested", "format": "\n",
          "head_output": "last"}
 ```
@@ -595,7 +595,7 @@ All events for a step share those indices, including actions and their resulting
 observations. Step indices restart at zero in each episode. They are sampling
 metadata and do not become model-input tokens automatically.
 
-The environment protocol uses `descriptors["role"]` to identify each row: `lifecycle`, `action`,
+The environment protocol uses `tags["role"]` to identify each row: `lifecycle`, `action`,
 `observation`, `reward`, or `request`. The collector/coordinator owns the lifecycle: it records
 `episode_start=True` before the initial observation and `terminated=True` or
 `truncated=True` after the final result. An `action` row records the command
@@ -637,7 +637,7 @@ Generic event views preserve this sparse field without reconstructing a counter.
 Recollect datasets with the current payload field names and reset indices
 before training with these example tokenizers.
 
-Use `EventLog.append(descriptors=..., payload=..., **indices)` when recording does
+Use `EventLog.append(tags=..., payload=..., **indices)` when recording does
 not need a return value. It owns a snapshot and caches the payload's JSON once.
 `EventLog.event(...)` additionally returns an independent, editable snapshot.
 `validate_latest_environment_step(log)` checks the latest completed step without
@@ -710,7 +710,7 @@ def sample_ranges(dataset):
 def sample_eligible(events):
     """Train only on episodes with a recorded final environment result."""
     last = events[-1]
-    return last["descriptors"]["role"] == "lifecycle" and (
+    return last["tags"]["role"] == "lifecycle" and (
         last["payload"].get('_terminated') is True
         or last["payload"].get('_truncated') is True
     )
@@ -866,8 +866,8 @@ an event without the marker continues the current step. The first event needs a
 marker. Readout positions are ordinary input fields marked `head_output=True`.
 The existing `\n` token marks an action request only when its sparse field is present.
 Passive and terminal steps retain their tokens and labels without producing a readout.
-`descriptors` and `input_field` are optional filters. Omit `descriptors` (or use `None`)
-to match every event; a descriptor filter matches every supplied key/value. Set `input_field` to a name or list of names; a declaration
+`tags` and `input_field` are optional filters. Omit `tags` (or use `None`)
+to match every event; a tag filter matches every supplied key/value. Set `input_field` to a name or list of names; a declaration
 runs when any selected field is present and non-`None`. Missing selected fields are
 available as `None`; false, zero, and empty values still count as present. Omit
 `input_field` to expose every payload field and run on every matching event.
@@ -888,10 +888,10 @@ tokenizer = Tokenizer(
     step_field="step_index",
     episode_field="episode_index",
     input_fields=[
-        {"type": "text", "descriptors": {"role": "action"}, "input_field": "action",
+        {"type": "text", "tags": {"role": "action"}, "input_field": "action",
          "format": "{action_name(action)}", "format_functions": {"action_name": action_name}},
-        {"type": "text", "descriptors": {"role": "observation"}, "input_field": "observation", "format": ",{observation}"},
-        {"type": "token", "descriptors": {"role": "request"}, "input_field": "action_requested",
+        {"type": "text", "tags": {"role": "observation"}, "input_field": "observation", "format": ",{observation}"},
+        {"type": "token", "tags": {"role": "request"}, "input_field": "action_requested",
          "format": "\n", "head_output": True},
     ],
 )
@@ -951,12 +951,12 @@ Episode separators and fixed compute text need no callbacks:
 
 ```python
 separator_field = {
-    "type": "text", "descriptors": {"role": "observation"},
+    "type": "text", "tags": {"role": "observation"},
     "input_field": ["inner_terminated", "inner_truncated"],
     "format": "\n\n",
 }
 compute_field = {
-    "type": "text", "descriptors": {"role": "request"},
+    "type": "text", "tags": {"role": "request"},
     "input_field": "action_requested", "format": " ." * COMPUTE_TOKENS,
 }
 ```
@@ -984,7 +984,7 @@ def compute_text(ctx):
 
 # Insert immediately before the field marked head_output=True.
 compute_field = {
-    "type": "text", "descriptors": {"role": "request"},
+    "type": "text", "tags": {"role": "request"},
     "format": compute_text,
 }
 ```
@@ -1075,12 +1075,12 @@ sources = {"text": TEXT_CHECKPOINT, "actions": ACTION_CHECKPOINT}
 tokenizer = Tokenizer(
     tokenizers=sources,
     input_fields=[
-        {"type": "text", "descriptors": {"role": "lifecycle"}, "tokenizer": "text",
+        {"type": "text", "tags": {"role": "lifecycle"}, "tokenizer": "text",
          "input_field": "_episode_start", "format": episode_prompt},
-        {"type": "text", "descriptors": {"role": "action"}, "tokenizer": "actions", "input_field": "action",
+        {"type": "text", "tags": {"role": "action"}, "tokenizer": "actions", "input_field": "action",
          "format": "{action_name(action)}", "format_functions": {"action_name": action_name}},
-        {"type": "text", "descriptors": {"role": "observation"}, "tokenizer": "text", "input_field": "observation", "format": ",{observation}"},
-        {"type": "token", "descriptors": {"role": "request"}, "tokenizer": "text", "input_field": "action_requested",
+        {"type": "text", "tags": {"role": "observation"}, "tokenizer": "text", "input_field": "observation", "format": ",{observation}"},
+        {"type": "token", "tags": {"role": "request"}, "tokenizer": "text", "input_field": "action_requested",
          "format": "\n", "head_output": True},
     ],
 )
@@ -1142,7 +1142,7 @@ input_fields = [
         "embeddings": [
             {"type": "token", "tokenizer": "types", "format": "message", "scale": 0.5},
             {"type": "numeric", "encoder": "elapsed_time",
-             "source": ["descriptors", "elapsed_seconds"], "scale": 1.0},
+             "source": ["tags", "elapsed_seconds"], "scale": 1.0},
         ],
     },
 ]
@@ -1162,7 +1162,7 @@ field-label-plus-value representation:
 ```python
 {
     "type": "numeric",
-    "descriptors": {"role": "observation"},
+    "tags": {"role": "observation"},
     "input_field": "cart_position",
     "numeric_field": "cart_position",
     "fourier_min": -4.8,
@@ -1290,7 +1290,7 @@ PYTHONPATH=src .venv/bin/python bench/bench_continuous_decode.py \
 Augmentation uses `type="discrete_permute"` to permute categorical IDs and any
 associated `input_vector_field` values together. It requires `vocab_size`; there
 is no separate `permute` option. Plain `type="discrete"` supports masking/copying
-without permutation. An optional `descriptors` filter selects events (None matches all).
+without permutation. An optional `tags` filter selects events (None matches all).
 Missing or `None` fields are skipped automatically. Use
 `compose(stages=(augmenter.events, tokenizer.encode))` for training; the loader
 forwards reseeding to the augmenter. Events in an episode share permutation draws,
@@ -1335,7 +1335,7 @@ token they produce, without emitting extra tokens:
 ```python
 {
     "type": "text",
-    "descriptors": {"role": "charger"},
+    "tags": {"role": "charger"},
     "input_field": "description",
     "format": "Charger: {description}",
     "numeric_field": "battery_energy_kwh",
@@ -1360,7 +1360,7 @@ while its named `Embedding` tables contain only token lookups. Forward the
 `position_mask` tensors, plus `tokens.numeric_field_names`. Packing, streaming,
 and group prefixes preserve this metadata. Position values are normalized float64.
 
-There is one learned numeric projection per `(descriptor filter, numeric_field)` and one
+There is one learned numeric projection per `(tag filter, numeric_field)` and one
 shared position projection across all tokens and tables. Repeated values and
 vector elements reuse their field's matrix. Both are added once before the
 transformer. Numeric frequencies are pi * 2^k; position frequencies are 2^k
@@ -1626,13 +1626,13 @@ are zero diagnostic placeholders, while `latent_values` contains the required
 feedback. Use ordinary `generate` for policy-selected stopping or inference outputs.
 Training and target networks recompute all outputs from the prepared inputs.
 
-## Descriptor-based events and shared embedding additions
+## Tag-based events and shared embedding additions
 
-An event has `descriptors` and `payload`, plus optional `episode_index` and
+An event has `tags` and `payload`, plus optional `episode_index` and
 `step_index` sampling indices. Both dictionaries preserve insertion order.
-Persistence stores descriptors and payload as separate finite JSON columns.
-Descriptors are dataset-defined: `{}` is valid, and there is no universal list of
-required or allowed keys. Environment protocol readers use a `role` descriptor;
+Persistence stores tags and payload as separate finite JSON columns.
+Tags are dataset-defined: `{}` is valid, and there is no universal list of
+required or allowed keys. Environment protocol readers use a `role` tag;
 V2B additionally supplies exact time and physical ownership. Other datasets need
 not carry V2B metadata.
 
@@ -1646,11 +1646,11 @@ token emitted by that declaration**, without creating sequence positions:
     "format": "{description}",
     "embeddings": [
         {"type": "token", "tokenizer": "charger",
-         "source": ["descriptors", "owner"], "format": "charger_{value}"},
+         "source": ["tags", "owner"], "format": "charger_{value}"},
         {"type": "token", "tokenizer": "role",
-         "source": ["descriptors", "role"], "format": "{value}"},
+         "source": ["tags", "role"], "format": "{value}"},
         {"type": "numeric", "encoder": "event_time",
-         "source": ["descriptors", "time"]},
+         "source": ["tags", "time"]},
     ],
 }
 ```
@@ -1659,7 +1659,7 @@ The selected tokenizer must be explicitly configured in `tokenizers`. The same
 backend and token ID use the same learned embedding whether used by an input or
 an addition. Categorical additions must produce exactly one known token; text and
 image inputs may emit many. Missing sources fail unless the addition explicitly
-sets `optional=True`. A source path may name any descriptor or payload key.
+sets `optional=True`. A source path may name any tag or payload key.
 Constant categorical additions omit `source` and use a literal `format`.
 
 Numeric additions select an explicit entry such as

@@ -18,7 +18,7 @@ def stores():
     for branch, length in enumerate([2, 3, 4, 2, 3]):
         log = EventLog(name=str(branch))
         for step in range(length):
-            log.event(descriptors={'role': 'lifecycle'}, episode_index=0, payload={
+            log.event(tags={'role': 'lifecycle'}, episode_index=0, payload={
                 'episode_start': step == 0,
             })
             record_environment_output(log,  episode_index=0, payload={

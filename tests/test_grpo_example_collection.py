@@ -33,7 +33,7 @@ def _functions(names, namespace):
 
 def _reset_log():
     log = EventLog()
-    log.event(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0, payload={
+    log.event(tags={'role': 'lifecycle'}, episode_index=0, step_index=0, payload={
         '_episode_start': True,
     })
     record_environment_output(log,  episode_index=0, step_index=0, payload={
@@ -111,7 +111,7 @@ def test_example_branches_share_random_state_and_use_terminal_rewards():
     assert event_branches == source_branches
     for branch in stamped:
         assert [event['payload'].get('repeat_episode_index') for event in branch
-                if event['descriptors']['role'] == 'observation' and 'observation' in event['payload']] == [0] + [None] * 60
+                if event['tags']['role'] == 'observation' and 'observation' in event['payload']] == [0] + [None] * 60
 
 
 def test_example_collection_starts_new_groups_without_prior_history():
@@ -148,7 +148,7 @@ def test_example_collection_starts_new_groups_without_prior_history():
     for store in stores:
         persisted = EventLog.from_dataset(store.to_dataset())
         assert all(event['payload']['repeat_episode_index'] == 0
-                   for event in persisted if event['descriptors']['role'] == 'observation')
+                   for event in persisted if event['tags']['role'] == 'observation')
 
 
 def test_example_branch_logs_only_executed_actions_and_repeat_boundaries():
@@ -163,7 +163,7 @@ def test_example_branch_logs_only_executed_actions_and_repeat_boundaries():
     def step(action):
         actions.append(action)
         if action is not None:
-            assert log.last_event['descriptors']['role'] == 'request'
+            assert log.last_event['tags']['role'] == 'request'
             assert log.last_event['payload'] == {'action_requested': True}
         return next(outputs)
 
@@ -178,7 +178,7 @@ def test_example_branch_logs_only_executed_actions_and_repeat_boundaries():
     assert ret == 1.
     assert [row.get('repeat_episode_index') for row in rows] == [0, None, 1, None]
     assert all('repeat_episode_index' not in event['payload']
-               for event in events if event['descriptors']['role'] != 'observation')
+               for event in events if event['tags']['role'] != 'observation')
     replayed = EventLog()
     for event in events:
         replayed.event(**event)

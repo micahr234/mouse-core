@@ -14,7 +14,7 @@ from mouse_core.data import DataLoader, DatasetSnapshot, Datastore, StepTokens
 
 def source(size=8):
     return Dataset.from_list([
-        {'episode_index': i, 'descriptors': '{"role":"sensor"}', 'payload': json.dumps({'value': i, 'padding': 'x' * size})}
+        {'episode_index': i, 'tags': '{"role":"sensor"}', 'payload': json.dumps({'value': i, 'padding': 'x' * size})}
         for i in range(4)
     ])
 
@@ -137,7 +137,7 @@ def test_growing_replay_refresh_preserves_batches_and_releases_snapshots(workers
             assert actual._pool is pool
             assert [worker.pid for worker in pool._processes] == pids
             if generation != 2:
-                store.append(data={'episode_index': 4 + generation, 'descriptors': {'role': 'sensor'},
+                store.append(data={'episode_index': 4 + generation, 'tags': {'role': 'sensor'},
                                    'payload': {'value': 4 + generation, 'padding': 'y' * (2 * 1024 * 1024)}})
                 actual.refresh()
                 assert paths[-1].exists()
@@ -204,7 +204,7 @@ def test_refresh_update_failure_closes_loader_and_removes_snapshots(monkeypatch)
     before = actual.next_batch()
     retained = tuple(part.clone() for part in before)
     paths = [snapshot.path for snapshot in actual._snapshots]
-    store.append(data={'episode_index': 5, 'descriptors': {'role': 'sensor'}, 'payload': {'value': 5}})
+    store.append(data={'episode_index': 5, 'tags': {'role': 'sensor'}, 'payload': {'value': 5}})
     original = module.DatasetSnapshot
     def capture(dataset):
         snapshot = original(dataset)

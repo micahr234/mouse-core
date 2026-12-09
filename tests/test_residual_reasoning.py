@@ -297,8 +297,8 @@ class TextBackend:
 
 def tokenizer(start='9'):
     return Tokenizer(tokenizers={'text': TextBackend()}, input_fields=[
-        dict(type='text', descriptors={'role': 'observation'}, input_field='prompt', format='{prompt}'),
-        dict(type='token', descriptors={'role': 'request'}, input_field='action_requested', format=start,
+        dict(type='text', tags={'role': 'observation'}, input_field='prompt', format='{prompt}'),
+        dict(type='token', tags={'role': 'request'}, input_field='action_requested', format=start,
              head_output="all"),
     ])
 

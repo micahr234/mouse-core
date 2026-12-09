@@ -2,7 +2,7 @@
 
 I/O
 ---
-* ``tokenizer(event)`` emits token arrays from one descriptor/payload event.
+* ``tokenizer(event)`` emits token arrays from one tag/payload event.
 * ``tokenizer.encode(events)`` assembles complete steps by their markers.
 
 All fields emit into one token-ID stream, with ``tokenizer_ids`` selecting
@@ -86,8 +86,8 @@ class Tokenizer:
     """Encode each event using an ordered field list, then assemble marked steps.
 
     ``tokenizer(event)`` returns an event's token arrays, possibly empty. It does
-    not impose a descriptor schema. Omitted ``descriptors`` match every event;
-    a mapping filters events by matching all supplied descriptor keys. ``input_field`` optionally filters
+    not impose a tag schema. Omitted ``tags`` match every event;
+    a mapping filters events by matching all supplied tag keys. ``input_field`` optionally filters
     payload names (one name or a list); formats use those names directly. ``head_output="all"`` marks
     exactly the tokens that field emits, including optional special tokens.
     Matching fields emit in ``input_fields`` order, regardless of payload key
@@ -149,9 +149,9 @@ class Tokenizer:
                                   for field in input_fields)
         _, meta = resolve_tokenizer_modalities(self.input_fields)
         self._meta = tuple(enumerate(meta))
-        self._descriptor_keys = tuple(sorted({key for spec in self.input_fields
-                                              for key in (spec.descriptors or {})}))
-        self._descriptor_meta = {}
+        self._tag_keys = tuple(sorted({key for spec in self.input_fields
+                                              for key in (spec.tags or {})}))
+        self._tag_meta = {}
         sources = dict(tokenizers)
         self.tokenizer_names = tuple(sorted(sources))
         default = "default" if "default" in sources else self.tokenizer_names[0] if len(sources) == 1 else None
@@ -179,7 +179,7 @@ class Tokenizer:
                 raise TypeError(f"Tokenizer {name!r} must be a callable backend or pretrained identifier")
             self.tokenizers[name] = source
         # Identity belongs to the source input field, not its value or token ID.
-        field_keys = [("encoder:" + spec.numeric_encoder if spec.numeric_encoder else json.dumps([spec.descriptors, spec.numeric_field], separators=(",", ":")))
+        field_keys = [("encoder:" + spec.numeric_encoder if spec.numeric_encoder else json.dumps([spec.tags, spec.numeric_field], separators=(",", ":")))
                       if spec.numeric_field is not None else None for spec in self.input_fields]
         self.numeric_field_names = tuple(dict.fromkeys(key for key in field_keys if key is not None))
         self.numeric_field_names = tuple(dict.fromkeys((*self.numeric_field_names, *("encoder:" + name for name in self.numeric_encoders))))
@@ -210,26 +210,26 @@ class Tokenizer:
 
     def __call__(self, event: Mapping, *, context=None) -> dict[str, np.ndarray]:
         """Encode matching fields from one decoded event, without adding a step."""
-        if not isinstance(event, Mapping) or not {'descriptors', "payload"} <= event.keys():
-            raise TypeError("Tokenizer expects a descriptor/payload event")
-        descriptors = event["descriptors"]
-        if not isinstance(descriptors, Mapping):
-            raise ValueError("Event descriptors must be a JSON object")
+        if not isinstance(event, Mapping) or not {'tags', "payload"} <= event.keys():
+            raise TypeError("Tokenizer expects a tag/payload event")
+        tags = event["tags"]
+        if not isinstance(tags, Mapping):
+            raise ValueError("Event tags must be a JSON object")
         # Only filtering keys affect routing; timestamps do not grow this cache.
-        key = json.dumps({k: descriptors[k] for k in self._descriptor_keys if k in descriptors},
+        key = json.dumps({k: tags[k] for k in self._tag_keys if k in tags},
                          sort_keys=True, separators=(",", ":"), allow_nan=False)
-        meta = self._descriptor_meta.get(key)
+        meta = self._tag_meta.get(key)
         if meta is None:
             meta = tuple((i, item) for i, item in self._meta
-                         if all(k in descriptors and descriptors[k] == v
-                                for k, v in (item.spec.descriptors or {}).items()))
-            if len(self._descriptor_meta) >= 1024:
-                self._descriptor_meta.clear()
-            self._descriptor_meta[key] = meta
+                         if all(k in tags and tags[k] == v
+                                for k, v in (item.spec.tags or {}).items()))
+            if len(self._tag_meta) >= 1024:
+                self._tag_meta.clear()
+            self._tag_meta[key] = meta
         payload = event["payload"]
         if meta and not isinstance(payload, Mapping):
             raise TypeError("Configured event input fields require an object payload")
-        values = _tokenize_fields(row=payload, descriptors=descriptors, meta=meta, tokenizers=self._backends,
+        values = _tokenize_fields(row=payload, tags=tags, meta=meta, tokenizers=self._backends,
                                   tokenizer_routes=self._routes, numeric_routes=self._numeric_routes, text_encoders=self._text_encoders, additions=self, context=context)
         return values
 
@@ -287,12 +287,12 @@ class EventTokenStream:
         self._labels: dict[str, Any] = {}
 
     def push(self, event: Mapping, *, encoded_payload: bool = False) -> StepTokens | None:
-        if not isinstance(event, Mapping) or not {'descriptors', "payload"} <= event.keys():
-            raise TypeError("Tokenizer expects a descriptor/payload event")
+        if not isinstance(event, Mapping) or not {'tags', "payload"} <= event.keys():
+            raise TypeError("Tokenizer expects a tag/payload event")
         event = {key: value for key, value in event.items()
                  if key not in INDEX_FIELDS or value is not None}
         if encoded_payload:
-            event = {**event, **{k: json.loads(event[k]) for k in ("descriptors", "payload")
+            event = {**event, **{k: json.loads(event[k]) for k in ("tags", "payload")
                                if isinstance(event[k], str)}}
         piece = self.tokenizer(event, context=self.context)
         boundary = replace(self._boundary)
@@ -305,7 +305,7 @@ class EventTokenStream:
             payload = event["payload"]
             for name, _ in self.tokenizer.objective_fields:
                 role, separator, field = name.partition(".")
-                if separator and role == event["descriptors"].get("role") and isinstance(payload, Mapping):
+                if separator and role == event["tags"].get("role") and isinstance(payload, Mapping):
                     if field in payload:
                         labels[name] = deepcopy(payload[field])
                 elif not separator:
@@ -564,7 +564,7 @@ def _image_token_ids(image_tokenizer: Any, value: Any, *, in_name: str) -> list[
     return img_ids
 
 
-def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, numeric_routes, text_encoders, additions, context=None):
+def _tokenize_fields(*, row, tags, meta, tokenizers, tokenizer_routes, numeric_routes, text_encoders, additions, context=None):
     token_ids: list[int] = []
     tokenizer_ids: list[int] = []
     numeric_values: list[float] = []
@@ -582,7 +582,7 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
         head_output: str = "none",
     ) -> None:
         _require_max_tokens(spec, emitted_ids)
-        position = descriptors.get(spec.position_field) if spec.position_field is not None else None
+        position = tags.get(spec.position_field) if spec.position_field is not None else None
         if position is not None:
             position = unwrap_scalar(position)
             if isinstance(position, bool) or not isinstance(position, (int, float)) or not math.isfinite(position):
@@ -600,7 +600,7 @@ def _tokenize_fields(*, row, descriptors, meta, tokenizers, tokenizer_routes, nu
         for j, component in enumerate(cast(tuple[EmbeddingComponentSpec, ...], spec.embeddings)):
             value: Any = None
             if component.source is not None:
-                value = {"descriptors": descriptors, "payload": row}
+                value = {"tags": tags, "payload": row}
                 try:
                     for key in component.source:
                         value = value[key]

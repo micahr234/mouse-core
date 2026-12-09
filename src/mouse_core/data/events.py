@@ -29,7 +29,7 @@ def _json(value):
 
 
 INDEX_FIELDS = ("episode_index", "step_index")
-EVENT_FIELDS = ('descriptors', "payload")
+EVENT_FIELDS = ('tags', "payload")
 
 
 def _indices(values):
@@ -61,23 +61,23 @@ def _dataset(events):
     return Dataset.from_dict(columns, features=Features(fields))
 
 
-def _descriptor_json(value):
-    """Descriptors are dataset-defined JSON objects; no descriptor is universal."""
+def _tag_json(value):
+    """Tags are dataset-defined JSON objects; no tag is universal."""
     if not isinstance(value, Mapping) or any(not isinstance(k, str) or not k for k in value):
-        raise ValueError("descriptors must be a JSON object with nonempty string keys")
+        raise ValueError("tags must be a JSON object with nonempty string keys")
     return _json(value)
 
 
-def _descriptors(value):
-    return json.loads(_descriptor_json(value))
+def _tags(value):
+    return json.loads(_tag_json(value))
 
 
 class EventLog:
-    """Ordered descriptor/payload records with optional sampling indices.
+    """Ordered tag/payload records with optional sampling indices.
 
-    Descriptors may be empty or contain dataset-specific context. This generic
+    Tags may be empty or contain dataset-specific context. This generic
     logger requires no role, time, domain, owner, or environment protocol.
-    Both descriptors and payloads are owned snapshots and cached as finite JSON.
+    Both tags and payloads are owned snapshots and cached as finite JSON.
     """
     def __init__(self, *, name: str | None = None):
         self.name = name
@@ -105,35 +105,35 @@ class EventLog:
     def last_event(self):
         return self[-1]
 
-    def _append(self, *, descriptors, payload, **indices):
+    def _append(self, *, tags, payload, **indices):
         headers = _indices(indices)
-        descriptor_json, payload_json = _descriptor_json(descriptors), _json(payload)
-        descriptors = json.loads(descriptor_json)
-        event = {**headers, "descriptors": descriptors, "payload": json.loads(payload_json)}
-        self._records.append((event, descriptor_json, payload_json))
+        tag_json, payload_json = _tag_json(tags), _json(payload)
+        tags = json.loads(tag_json)
+        event = {**headers, "tags": tags, "payload": json.loads(payload_json)}
+        self._records.append((event, tag_json, payload_json))
         return event
 
-    def append(self, *, descriptors, payload, **indices) -> None:
+    def append(self, *, tags, payload, **indices) -> None:
         """Append an owned snapshot without constructing a returned copy."""
-        self._append(descriptors=descriptors, payload=payload, **indices)
+        self._append(tags=tags, payload=payload, **indices)
 
-    def event(self, *, descriptors, payload, **indices):
-        """Append and return a snapshot with explicit descriptors and payload."""
-        return deepcopy(self._append(descriptors=descriptors, payload=payload, **indices))
+    def event(self, *, tags, payload, **indices):
+        """Append and return a snapshot with explicit tags and payload."""
+        return deepcopy(self._append(tags=tags, payload=payload, **indices))
 
     def to_dataset(self):
-        return _dataset([{**event, "descriptors": descriptors, "payload": payload}
-                         for event, descriptors, payload in self._records])
+        return _dataset([{**event, "tags": tags, "payload": payload}
+                         for event, tags, payload in self._records])
 
     @classmethod
     def from_dataset(cls, dataset, *, name=None):
         if hasattr(dataset, "column_names") and not set(EVENT_FIELDS) <= set(dataset.column_names) <= set(EVENT_FIELDS + INDEX_FIELDS):
-            raise ValueError("Expected descriptor/payload event records with JSON-encoded objects")
+            raise ValueError("Expected tag/payload event records with JSON-encoded objects")
         log = cls(name=name)
         for record in dataset:
             if not set(EVENT_FIELDS) <= set(record) <= set(EVENT_FIELDS + INDEX_FIELDS) or not all(isinstance(record[k], str) for k in EVENT_FIELDS):
-                raise ValueError("Expected descriptor/payload event records with JSON-encoded objects")
-            log.append(descriptors=json.loads(record["descriptors"]), payload=json.loads(record["payload"]),
+                raise ValueError("Expected tag/payload event records with JSON-encoded objects")
+            log.append(tags=json.loads(record["tags"]), payload=json.loads(record["payload"]),
                        **{key: value for key, value in record.items() if key not in EVENT_FIELDS})
         return log
 

@@ -34,14 +34,14 @@ def _arrays(batch):
         if value.device.type != "cpu":
             raise ValueError("Data preparation must return CPU objective tensors")
         arrays.append(("objective", key, value.detach().numpy()))
-    descriptors, offset = [], 0
+    tags, offset = [], 0
     for section, key, array in arrays:
         if array.dtype.hasobject:
             raise TypeError("Shared-memory batches require numeric arrays")
         offset = (offset + 63) // 64 * 64
-        descriptors.append((section, key, array.shape, array.dtype.str, offset))
+        tags.append((section, key, array.shape, array.dtype.str, offset))
         offset += array.nbytes
-    return metadata, arrays, descriptors, max(1, offset)
+    return metadata, arrays, tags, max(1, offset)
 
 
 class _WorkerSnapshot:
@@ -92,8 +92,8 @@ def _prepare_batches(build, jobs, names, ready, completed, snapshot):
 
 
 def _write_slot(name, batch):
-    metadata, arrays, descriptors, required = _arrays(batch)
-    header = pickle.dumps((metadata, descriptors), protocol=pickle.HIGHEST_PROTOCOL)
+    metadata, arrays, tags, required = _arrays(batch)
+    header = pickle.dumps((metadata, tags), protocol=pickle.HIGHEST_PROTOCOL)
     base = (8 + len(header) + 63) // 64 * 64
     memory = SharedMemory(name=name, track=False)
     try:
@@ -107,7 +107,7 @@ def _write_slot(name, batch):
         assert memory.buf is not None
         memory.buf[:8] = len(header).to_bytes(8, "little")
         memory.buf[8:8 + len(header)] = header
-        for (_, _, array), (_, _, shape, dtype, offset) in zip(arrays, descriptors):
+        for (_, _, array), (_, _, shape, dtype, offset) in zip(arrays, tags):
             view = np.ndarray(shape, dtype=dtype, buffer=memory.buf, offset=base + offset)
             np.copyto(view, array)
             del view
@@ -120,10 +120,10 @@ def _read_slot(name):
     try:
         assert memory.buf is not None
         size = int.from_bytes(memory.buf[:8], "little")
-        metadata, descriptors = pickle.loads(bytes(memory.buf[8:8 + size]))
+        metadata, tags = pickle.loads(bytes(memory.buf[8:8 + size]))
         base = (8 + size + 63) // 64 * 64
         objective = {}
-        for section, key, shape, dtype, offset in descriptors:
+        for section, key, shape, dtype, offset in tags:
             array = np.ndarray(shape, dtype=dtype, buffer=memory.buf, offset=base + offset).copy()
             if section == "inputs":
                 metadata[key] = torch.from_numpy(array)

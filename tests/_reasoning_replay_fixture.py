@@ -32,7 +32,7 @@ def reasoning_loader(example, *, stores=None, events_budget=18, seed=7, num_work
     """Use the notebook's real transform/sampling with a tiny test-owned tokenizer."""
     from mouse_core.data import DataLoader, Tokenizer, compose
     if hasattr(example, "format_events"):
-        fields = [dict(type="text", descriptors={'role': "observation"}, input_field="prompt", format="{prompt}")]
+        fields = [dict(type="text", tags={'role': "observation"}, input_field="prompt", format="{prompt}")]
         objective_fields = [dict(input_field=key, missing_value=value) for key, value in
                             [("action", None), ("reward", 0.), ("terminated", False), ("truncated", False)]]
         example.format_events.__globals__["format_observation"] = (
@@ -40,14 +40,14 @@ def reasoning_loader(example, *, stores=None, events_budget=18, seed=7, num_work
         )
         stages = (example.format_events,)
     else:
-        fields = [dict(type="text", descriptors={'role': "observation"}, input_field="observation", format="{observation+4}")]
+        fields = [dict(type="text", tags={'role': "observation"}, input_field="observation", format="{observation+4}")]
         objective_fields = [dict(input_field=source, output_field=key, missing_value=value)
                             for source, key, value in [("action", "action", None), ("reward", "reward", 0.),
                                                        ("_terminated", "terminated", False), ("_truncated", "truncated", False)]]
         stages = ()
     tokenizer = Tokenizer(
         tokenizers={"text": DigitsBackend()},
-        input_fields=fields + [dict(type="token", descriptors={'role': 'request'}, input_field="action_requested",
+        input_fields=fields + [dict(type="token", tags={'role': 'request'}, input_field="action_requested",
                                    format="9", head_output="all")],
         objective_fields=objective_fields,
     )
@@ -62,22 +62,22 @@ def reasoning_loader(example, *, stores=None, events_budget=18, seed=7, num_work
 def recorded_stores(*, episodes=2, horizon=2):
     store = Datastore(name='recorded-frozenlake')
     for episode in range(episodes):
-        store.append(data=dict(episode_index=episode, step_index=0, descriptors={'role': 'lifecycle'},
+        store.append(data=dict(episode_index=episode, step_index=0, tags={'role': 'lifecycle'},
                                payload={'_episode_start': True}))
-        store.append(data=dict(episode_index=episode, step_index=0, descriptors={'role': 'observation'},
+        store.append(data=dict(episode_index=episode, step_index=0, tags={'role': 'observation'},
                                payload={'observation': 0}))
-        store.append(data=dict(episode_index=episode, step_index=0, descriptors={'role': 'request'},
+        store.append(data=dict(episode_index=episode, step_index=0, tags={'role': 'request'},
                                payload={'action_requested': True}))
         for step in range(1, horizon + 1):
-            store.append(data=dict(episode_index=episode, step_index=step, descriptors={'role': 'action'},
+            store.append(data=dict(episode_index=episode, step_index=step, tags={'role': 'action'},
                                    payload={'action': 1}))
-            store.append(data=dict(episode_index=episode, step_index=step, descriptors={'role': 'observation'},
+            store.append(data=dict(episode_index=episode, step_index=step, tags={'role': 'observation'},
                 payload={'observation': step % 16}))
             if step != horizon:
-                store.append(data=dict(episode_index=episode, step_index=step, descriptors={'role': 'request'},
+                store.append(data=dict(episode_index=episode, step_index=step, tags={'role': 'request'},
                                        payload={'action_requested': True}))
             if step == horizon:
-                store.append(data=dict(episode_index=episode, step_index=step, descriptors={'role': 'lifecycle'}, payload={'_truncated': True}))
+                store.append(data=dict(episode_index=episode, step_index=step, tags={'role': 'lifecycle'}, payload={'_truncated': True}))
     return [store]
 
 

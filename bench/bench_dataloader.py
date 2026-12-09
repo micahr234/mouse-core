@@ -82,11 +82,11 @@ def _stores(*, n_stores: int, steps: int) -> list[Datastore]:
             repeat_ended = repeat_step == _STEPS_PER_EPISODE - 1
             task_ended = repeat_ended and repeat == _EPISODES_PER_TASK - 1
             if within_task == 0:
-                log.event(descriptors={'role': "lifecycle"}, episode_index=task, step_index=within_task, payload={
+                log.event(tags={'role': "lifecycle"}, episode_index=task, step_index=within_task, payload={
                     'episode_start': True,
                 })
             if repeat_step > 0:
-                log.event(descriptors={'role': 'action'}, episode_index=task, step_index=within_task, payload={
+                log.event(tags={'role': 'action'}, episode_index=task, step_index=within_task, payload={
                     'action': int(rng.integers(0, _MAX_ACTIONS)),
                 })
             reward = 0.0 if repeat_step == 0 else float(rng.random())
@@ -127,42 +127,42 @@ def _train_transform(*, tokenizer_source: str = "Qwen/Qwen3-0.6B", local_files_o
         input_fields=[
             {
                 "type": "text",
-                'descriptors': {'role': "lifecycle"},
+                'tags': {'role': "lifecycle"},
                 "input_field": "episode_start",
                 "format": episode_prompt,
             },
-            {"type": "text", 'descriptors': {'role': "observation"}, "input_field": "repeat_episode_index", "format": 'episode {repeat_episode_index+1}\n'},
-            {"type": "text", 'descriptors': {'role': "observation"}, "input_field": "repeat_episode_index", "format": "x"},
-            {"type": "text", 'descriptors': {'role': "action"}, "input_field": "action", "format": '{(["a", "b", "c", "d"])[action]}'},
-            {"type": "text", 'descriptors': {'role': "observation"}, "input_field": "observation", "format": ',{observation}'},
+            {"type": "text", 'tags': {'role': "observation"}, "input_field": "repeat_episode_index", "format": 'episode {repeat_episode_index+1}\n'},
+            {"type": "text", 'tags': {'role': "observation"}, "input_field": "repeat_episode_index", "format": "x"},
+            {"type": "text", 'tags': {'role': "action"}, "input_field": "action", "format": '{(["a", "b", "c", "d"])[action]}'},
+            {"type": "text", 'tags': {'role': "observation"}, "input_field": "observation", "format": ',{observation}'},
             {
                 "type": "text",
-                'descriptors': {'role': 'reward'},
+                'tags': {'role': 'reward'},
                 "input_field": "reward",
                 "format": ',r={reward:g}',
             },
             {
                 "type": "text",
-                'descriptors': {'role': "observation"},
+                'tags': {'role': "observation"},
                 "format": ",terminated",
                 "input_field": "inner_terminated",
             },
             {
                 "type": "text",
-                'descriptors': {'role': "observation"},
+                'tags': {'role': "observation"},
                 "format": ",truncated",
                 "input_field": "inner_truncated",
             },
             {
                 "type": "token",
-                'descriptors': {'role': 'request'},
+                'tags': {'role': 'request'},
                 "input_field": "action_requested",
                 "format": "\n",
                 "head_output": "all",
             },
             {
                 "type": "text",
-                'descriptors': {'role': "observation"},
+                'tags': {'role': "observation"},
                 "input_field": ["inner_terminated", "inner_truncated"],
                 "format": "\n\n",
             },

@@ -95,11 +95,11 @@ def main():
         store[positions], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     tokenizer = Tokenizer(tokenizers={"text": "Qwen/Qwen3-0.6B"}, hub_kwargs={"local_files_only": True},
         input_fields=[
-            dict(type="text", descriptors={'role': "observation"}, input_field="repeat_episode_index", format="episode {repeat_episode_index} x"),
-            dict(type="text", descriptors={'role': "action"}, input_field="action", format="{action}"),
-            dict(type="text", descriptors={'role': "observation"}, input_field="observation", format=",{observation}"),
-            dict(type="text", descriptors={'role': 'reward'}, input_field="reward", format=",r={reward}"),
-            dict(type="token", descriptors={'role': 'request'}, input_field="action_requested", format="\n", head_output="all"),
+            dict(type="text", tags={'role': "observation"}, input_field="repeat_episode_index", format="episode {repeat_episode_index} x"),
+            dict(type="text", tags={'role': "action"}, input_field="action", format="{action}"),
+            dict(type="text", tags={'role': "observation"}, input_field="observation", format=",{observation}"),
+            dict(type="text", tags={'role': 'reward'}, input_field="reward", format=",r={reward}"),
+            dict(type="token", tags={'role': 'request'}, input_field="action_requested", format="\n", head_output="all"),
         ], objective_fields=[
             dict(input_field="action", missing_value=None),
             dict(input_field="reward", missing_value=0.),
@@ -121,7 +121,7 @@ def main():
     def sample_eligible(events):
         """Train only on episodes with a recorded final environment result."""
         last = events[-1]
-        return last['descriptors']['role'] == "lifecycle" and (
+        return last['tags']['role'] == "lifecycle" and (
             last["payload"].get('_terminated') is True
             or last["payload"].get('_truncated') is True
         )

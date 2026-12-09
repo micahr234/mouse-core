@@ -22,16 +22,16 @@ def tokenizer():
     backend.pre_tokenizer = Whitespace()
     position = dict(position_field='context', position_fourier_min=-1., position_fourier_max=1.)
     return Tokenizer(tokenizers={'text': PreTrainedTokenizerFast(tokenizer_object=backend, unk_token='[UNK]')}, input_fields=[
-        dict(type='text', descriptors={'role': 'sensor'}, input_field='prefix', format='{prefix}', **position),
-        dict(type='text', descriptors={'role': 'sensor'}, input_field='reading', format='a {reading} b', **position),
-        dict(type="token", descriptors={'role': 'sensor'}, input_field='position', numeric_field='position', format='n', fourier_min=0., fourier_max=2., **position),
-        dict(type="token", descriptors={'role': 'sensor'}, input_field='angle', numeric_field='angle', format='n', fourier_min=0., fourier_max=2., **position),
-        dict(type='token', descriptors={'role': 'sensor'}, input_field='request', format='head', head_output="all"),
+        dict(type='text', tags={'role': 'sensor'}, input_field='prefix', format='{prefix}', **position),
+        dict(type='text', tags={'role': 'sensor'}, input_field='reading', format='a {reading} b', **position),
+        dict(type="token", tags={'role': 'sensor'}, input_field='position', numeric_field='position', format='n', fourier_min=0., fourier_max=2., **position),
+        dict(type="token", tags={'role': 'sensor'}, input_field='angle', numeric_field='angle', format='n', fourier_min=0., fourier_max=2., **position),
+        dict(type='token', tags={'role': 'sensor'}, input_field='request', format='head', head_output="all"),
     ])
 
 
 def events():
-    return [dict(descriptors={'role': 'sensor', 'context': payload.pop('context')}, episode_index=0, step_index=step, payload=payload) for step, payload in [
+    return [dict(tags={'role': 'sensor', 'context': payload.pop('context')}, episode_index=0, step_index=step, payload=payload) for step, payload in [
         (0, dict(prefix='a b', reading='a b', context=-.5, position=1.5, angle=1.5, request=True)),
         (0, dict(reading='b', context=0.)),
         (1, dict(reading='a', context=None, request=True)),
@@ -48,8 +48,8 @@ def test_field_scope_multitoken_and_optional_position():
     assert not tok(events()[2])['position_mask'].any()
     zero = tok(events()[1])
     assert zero['position_mask'].all() and (zero['position_values'] == 0).all()
-    assert tok(dict(descriptors={'role': 'sensor'}, payload={'context': 9}))['token_ids'].size == 0
-    assert not tok(dict(descriptors={'role': 'different'}, payload=events()[0]['payload']))['token_ids'].size
+    assert tok(dict(tags={'role': 'sensor'}, payload={'context': 9}))['token_ids'].size == 0
+    assert not tok(dict(tags={'role': 'different'}, payload=events()[0]['payload']))['token_ids'].size
 
 
 def test_stream_pack_prefix_slice_and_saved_field_association(tmp_path):
@@ -85,7 +85,7 @@ def test_stream_pack_prefix_slice_and_saved_field_association(tmp_path):
 @pytest.mark.parametrize('bad', [float('nan'), float('inf'), True, '7', [7]])
 def test_invalid_position_rejected(bad):
     with pytest.raises(ValueError, match='numeric scalar'):
-        tokenizer()(dict(descriptors={'role': 'sensor', 'context': bad}, payload={'reading': 'a'}))
+        tokenizer()(dict(tags={'role': 'sensor', 'context': bad}, payload={'reading': 'a'}))
 
 
 @pytest.mark.parametrize('bounds', [{}, {'position_fourier_min': 0.}, {'position_fourier_max': 1.},
@@ -95,7 +95,7 @@ def test_invalid_position_rejected(bad):
     {'position_fourier_min': 0., 'position_fourier_max': float('nan')}])
 def test_position_requires_valid_explicit_bounds(bounds):
     with pytest.raises(ValueError):
-        TokenizerModalitySpec(descriptors={'role': 'sensor'}, type='text', input_field='reading', format='{reading}',
+        TokenizerModalitySpec(tags={'role': 'sensor'}, type='text', input_field='reading', format='{reading}',
                               position_field='context', **bounds)
 
 
@@ -104,7 +104,7 @@ def test_position_bounds_normalize_independently_without_clipping():
     field = replace(tok.input_fields[2], position_fourier_min=-40., position_fourier_max=60.)
     encoded = Tokenizer(tokenizers=tok.tokenizers, input_fields=[field])
     for context, normalized in [(-40., -1.), (10., 0.), (60., 1.), (110., 2.)]:
-        result = encoded(dict(descriptors={'role': 'sensor', 'context': context}, payload={'position': 1.5}))
+        result = encoded(dict(tags={'role': 'sensor', 'context': context}, payload={'position': 1.5}))
         assert result['numeric_values'].tolist() == [.5]
         assert result['position_values'].tolist() == [normalized]
     with pytest.raises(ValueError, match='require position_field'):
@@ -113,18 +113,18 @@ def test_position_bounds_normalize_independently_without_clipping():
 
 @pytest.mark.parametrize('provider', ['', ' ', 1])
 def test_provider_must_be_specific(provider):
-    with pytest.raises(ValueError, match='descriptors'):
-        TokenizerModalitySpec(descriptors=provider, type='text', format='a')
-    with pytest.raises(ValueError, match='descriptors'):
-        tokenizer()(dict(descriptors=provider, payload={'reading': 'a'}))
+    with pytest.raises(ValueError, match='tags'):
+        TokenizerModalitySpec(tags=provider, type='text', format='a')
+    with pytest.raises(ValueError, match='tags'):
+        tokenizer()(dict(tags=provider, payload={'reading': 'a'}))
 
 
 def test_omitted_provider_matches_arbitrary_events():
     tok = Tokenizer(tokenizers=tokenizer().tokenizers, input_fields=[dict(type='text', format='a')])
     for provider in ('sensor', 'other'):
-        assert tok(dict(descriptors={'role': provider}, payload={}))['token_ids'].size == 1
-    with pytest.raises(ValueError, match='descriptors'):
-        tok(dict(descriptors=None, payload={}))
+        assert tok(dict(tags={'role': provider}, payload={}))['token_ids'].size == 1
+    with pytest.raises(ValueError, match='tags'):
+        tok(dict(tags=None, payload={}))
 
 
 def test_separate_numeric_fields_share_only_the_position_and_both_learn():
@@ -159,12 +159,12 @@ def test_separate_numeric_fields_share_only_the_position_and_both_learn():
 
 def test_numeric_identity_reused_across_events_and_vector_elements():
     source = tokenizer()
-    fields = [dict(type="token", descriptors={'role': 'sensor'}, input_field='position', numeric_field='position', numeric_index=i, input_index=i,
+    fields = [dict(type="token", tags={'role': 'sensor'}, input_field='position', numeric_field='position', numeric_index=i, input_index=i,
                    format='n', fourier_min=-1., fourier_max=1.) for i in range(2)]
     tok = Tokenizer(tokenizers=source.tokenizers, input_fields=fields)
     assert len(tok.numeric_field_names) == 1
     for value in ([.1, .2], [.8, -.5]):
-        piece = tok(dict(descriptors={'role': 'sensor'}, payload={'position': value}))
+        piece = tok(dict(tags={'role': 'sensor'}, payload={'position': value}))
         assert piece['numeric_field_ids'].tolist() == [0, 0]
 
 
@@ -236,7 +236,7 @@ def test_offline_dqn_time_notebook_trains_and_uploads(tmp_path, monkeypatch):
 @pytest.mark.parametrize('kind', ['text', 'token', 'image'])
 def test_numeric_and_position_additions_cover_every_emitted_token(kind, tmp_path):
     source = tokenizer()
-    spec = dict(type=kind, descriptors={'role': 'sensor'}, input_field='content',
+    spec = dict(type=kind, tags={'role': 'sensor'}, input_field='content',
                 numeric_field='measurement', numeric_index=1, fourier_min=0., fourier_max=4.,
                 position_field='context', position_fourier_min=-2., position_fourier_max=2.)
     if kind != 'image':
@@ -244,7 +244,7 @@ def test_numeric_and_position_additions_cover_every_emitted_token(kind, tmp_path
     tok = Tokenizer(tokenizers={'data': (lambda image: image) if kind == 'image' else source.tokenizers['text']},
                     input_fields=[spec])
     content = [1, 2, 3] if kind == 'image' else 'a b a' if kind == 'text' else 'a'
-    row: dict[str, Any] = dict(descriptors={'role': 'sensor', 'context': 1.}, step_index=0,
+    row: dict[str, Any] = dict(tags={'role': 'sensor', 'context': 1.}, step_index=0,
                payload=dict(content=content, measurement=[0., 3.]))
     packed, packed_objective_data = tok.pack_rows(rows=[[row]])
     count = 1 if kind == 'token' else 3
@@ -263,7 +263,7 @@ def test_numeric_and_position_additions_cover_every_emitted_token(kind, tmp_path
                 + model.features.position(torch.full((count,), .5, dtype=torch.float64)))
     torch.testing.assert_close(actual, expected)
     for missing in ('measurement', 'context'):
-        section = 'descriptors' if missing == 'context' else 'payload'
+        section = 'tags' if missing == 'context' else 'payload'
         piece = tok({**row, section: {**row[section], missing: None}})
         assert len(piece['token_ids']) == count
         assert piece['numeric_mask'].all() == (missing != 'measurement')
@@ -273,30 +273,30 @@ def test_numeric_and_position_additions_cover_every_emitted_token(kind, tmp_path
 
 def test_token_formatting_lookup_and_single_token_constraint():
     tok = Tokenizer(tokenizers=tokenizer().tokenizers, input_fields=[
-        dict(type='token', descriptors={'role': 'sensor'}, input_field='label',  format="{(['a', 'a b'])[label]}")])
-    assert tok(dict(descriptors={'role': 'sensor'}, payload={'label': 0}))['token_ids'].tolist() == [1]
+        dict(type='token', tags={'role': 'sensor'}, input_field='label',  format="{(['a', 'a b'])[label]}")])
+    assert tok(dict(tags={'role': 'sensor'}, payload={'label': 0}))['token_ids'].tolist() == [1]
     with pytest.raises(ValueError, match='expected 1'):
-        tok(dict(descriptors={'role': 'sensor'}, payload={'label': 1}))
+        tok(dict(tags={'role': 'sensor'}, payload={'label': 1}))
     with pytest.raises(ValueError, match='placeholders'):
         replace(tok.input_fields[0], special=True)
     with pytest.raises(ValueError, match='unknown tokenizer modality'):
-        TokenizerModalitySpec(type='unknown', descriptors={'role': 'sensor'})
+        TokenizerModalitySpec(type='unknown', tags={'role': 'sensor'})
 
 
 @pytest.mark.parametrize('settings', [{}, {'fourier_min': 0.}, {'fourier_max': 1.},
     {'fourier_min': 1., 'fourier_max': 0.}, {'fourier_min': 0., 'fourier_max': float('inf')}])
 def test_numeric_addition_requires_valid_explicit_bounds(settings):
     with pytest.raises(ValueError):
-        TokenizerModalitySpec(type='text', descriptors={'role': 'sensor'}, format='a', numeric_field='value', **settings)
+        TokenizerModalitySpec(type='text', tags={'role': 'sensor'}, format='a', numeric_field='value', **settings)
 
 
 def test_same_payload_name_from_different_providers_has_distinct_projection():
     tok = Tokenizer(tokenizers=tokenizer().tokenizers, input_fields=[
-        dict(type='token', descriptors={'role': provider}, input_field='value', format='n',
+        dict(type='token', tags={'role': provider}, input_field='value', format='n',
              numeric_field='value', fourier_min=0., fourier_max=1.) for provider in ['a', 'b']])
     assert len(tok.numeric_field_names) == 2
-    assert tok(dict(descriptors={'role': 'a'}, payload={'value': .5}))['numeric_field_ids'].tolist() == [0]
-    assert tok(dict(descriptors={'role': 'b'}, payload={'value': .5}))['numeric_field_ids'].tolist() == [1]
+    assert tok(dict(tags={'role': 'a'}, payload={'value': .5}))['numeric_field_ids'].tolist() == [0]
+    assert tok(dict(tags={'role': 'b'}, payload={'value': .5}))['numeric_field_ids'].tolist() == [1]
 
 
 def test_time_notebook_broadcast_additions_and_gradients(tmp_path):

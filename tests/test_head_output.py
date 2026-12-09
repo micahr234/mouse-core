@@ -70,19 +70,19 @@ def _head_output_tokenizer(
     value: str = "ab",
     tail: str | None = None,
 ) -> Tokenizer:
-    fields: list[dict] = [{'descriptors': {'role': "sensor"}, "type": "text", "input_field": name, "format": "{" + name + "}"} for name in token_fields]
+    fields: list[dict] = [{'tags': {'role': "sensor"}, "type": "text", "input_field": name, "format": "{" + name + "}"} for name in token_fields]
     fields.append(
-        {'descriptors': {'role': "sensor"},
+        {'tags': {'role': "sensor"},
             "type": "text",
             "input_field": "repeat_episode_index",
             "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
         }
     )
     fields.append(
-        {'descriptors': {'role': "sensor"}, "type": "text", "format": value, "head_output": "all"}
+        {'tags': {'role': "sensor"}, "type": "text", "format": value, "head_output": "all"}
     )
     if tail is not None:
-        fields.append({'descriptors': {'role': "sensor"}, "type": "text", "input_field": tail, "format": "{" + tail + "}"})
+        fields.append({'tags': {'role': "sensor"}, "type": "text", "input_field": tail, "format": "{" + tail + "}"})
     obj = [{"input_field": name} for name in token_fields]
     if tail is not None:
         obj.append({"input_field": tail})
@@ -132,7 +132,7 @@ def _packed(model: Model):
 @pytest.mark.parametrize('head', ['none', 'last', 'all'])
 def test_tokenizer_supports_zero_or_multiple_head_fields(head) -> None:
     tok = Tokenizer(tokenizers={"default": _FakeTokenizer()}, input_fields=[
-        dict(descriptors={'role': "sensor"}, type='text', input_field=name, format="{" + name + "}", head_output=head)
+        dict(tags={'role': "sensor"}, type='text', input_field=name, format="{" + name + "}", head_output=head)
         for name in ('action', 'obs')
     ])
     step = encode_measurement(tok, {'action': 1, 'obs': 2})
@@ -142,14 +142,14 @@ def test_tokenizer_supports_zero_or_multiple_head_fields(head) -> None:
 def test_step_without_head_output_token_is_retained() -> None:
     tok = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "reward",
                 "format": '{reward}',
                 "head_output": "all",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",

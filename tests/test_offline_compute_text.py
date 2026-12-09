@@ -64,7 +64,7 @@ def test_saved_constant_compute_reconstructs_identical_text_without_callbacks(tm
     save_tokenizer(tokenizer=tok, path=tmp_path)
     restored = load_tokenizer(repo_id_or_path=str(tmp_path), tokenizers={"text": _CharacterTokenizer()})
     for payload in ({"action_requested": True}, {}):
-        event = dict(descriptors={'role': "request"}, payload=payload)
+        event = dict(tags={'role': "request"}, payload=payload)
         np.testing.assert_array_equal(tok(event)["token_ids"], restored(event)["token_ids"])
     compute = next(spec for spec in restored.input_fields
                    if spec.type == "text" and spec.input_field == "action_requested")
@@ -119,7 +119,7 @@ def _compute_notebook_setup(filename, backend, **overrides):
     notebook = json.loads((EXAMPLES / filename).read_text())
     namespace: dict[str, Any] = {
         "tokenizer": SimpleNamespace(tokenizers={"text": backend}, input_fields=[
-            SimpleNamespace(type="text", descriptors={'role': 'request'}, input_field="action_requested", format=" ." * 3)
+            SimpleNamespace(type="text", tags={'role': 'request'}, input_field="action_requested", format=" ." * 3)
         ])
     }
     settings = ast.parse("".join(notebook["cells"][1]["source"])).body
@@ -163,10 +163,10 @@ def test_qwen_compute_text_has_exact_configured_token_counts():
     assert token == 659
     for count in (0, 1, 3, 10):
         tok = Tokenizer(tokenizers={"text": backend}, input_fields=[
-            dict(type="text", descriptors={'role': 'request'}, input_field="action_requested", format=" ." * count),
-            dict(type="token", descriptors={'role': 'request'}, input_field="action_requested", format="\n", head_output="all"),
+            dict(type="text", tags={'role': 'request'}, input_field="action_requested", format=" ." * count),
+            dict(type="token", tags={'role': 'request'}, input_field="action_requested", format="\n", head_output="all"),
         ])
-        piece = tok(dict(descriptors={'role': "request"}, payload={"action_requested": True}))
+        piece = tok(dict(tags={'role': "request"}, payload={"action_requested": True}))
         assert piece["token_ids"].tolist() == [token] * count + backend.encode("\n", add_special_tokens=False)
         assert piece["head_mask"].tolist() == [False] * count + [True]
     inference = _compute_notebook_setup("15_inference.ipynb", backend)
@@ -177,7 +177,7 @@ def test_qwen_compute_text_has_exact_configured_token_counts():
 @pytest.mark.parametrize("count", [0, 3, 8])
 def test_notebook_compute_count_is_fixed_at_construction(count):
     tokenizer = _notebook_transform(NOTEBOOK.name, tokenizer_only=True, compute_tokens=count)
-    event = dict(descriptors={'role': "request"}, payload={"action_requested": True})
+    event = dict(tags={'role': "request"}, payload={"action_requested": True})
     for _ in range(3):
         assert tokenizer(event)["token_ids"].tolist() == [32, 46] * count + [10]
-    assert tokenizer(dict(descriptors={'role': "observation"}, payload={}))["token_ids"].size == 0
+    assert tokenizer(dict(tags={'role': "observation"}, payload={}))["token_ids"].size == 0

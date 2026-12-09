@@ -30,10 +30,10 @@ class _FakeTokenizer:
 
 
 _DEFAULT_FIELDS: list[dict[str, Any]] = [
-    {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
-    {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "observation", "format": '{observation}'},
-    {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "reward", "format": lambda ctx: f"{ctx['reward']}" if ('reward' in ctx and ctx['reward'] != 0.0) else ""},
-    {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "repeat_episode_done", "format": lambda ctx: f"{ctx['repeat_episode_done']}" if ('repeat_episode_done' in ctx and ctx['repeat_episode_done'] != 0) else ""},
+    {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
+    {'tags': {'role': "sensor"}, "type": "text", "input_field": "observation", "format": '{observation}'},
+    {'tags': {'role': "sensor"}, "type": "text", "input_field": "reward", "format": lambda ctx: f"{ctx['reward']}" if ('reward' in ctx and ctx['reward'] != 0.0) else ""},
+    {'tags': {'role': "sensor"}, "type": "text", "input_field": "repeat_episode_done", "format": lambda ctx: f"{ctx['repeat_episode_done']}" if ('repeat_episode_done' in ctx and ctx['repeat_episode_done'] != 0) else ""},
 ]
 
 
@@ -77,7 +77,7 @@ def _text_pair(hidden_dim: int = 8, **kwargs):
         )
         fields.insert(
             head_at,
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -156,8 +156,8 @@ def test_text_tokenizer_when_not_equals_omits_value() -> None:
 def test_text_tokenizer_field_format_uses_str() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "reward", "format": '{reward}', "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "reward", "format": '{reward}', "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -172,13 +172,13 @@ def test_text_tokenizer_field_format_uses_str() -> None:
 def test_text_tokenizer_field_format_spec() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "reward",
                 "format": '{reward:.0f}',
                 "head_output": "all",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -193,13 +193,13 @@ def test_text_tokenizer_field_format_spec() -> None:
 def test_text_tokenizer_omitted_input_field_is_const() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": ",value",
                 "head_output": "all",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -220,8 +220,8 @@ def test_text_tokenizer_omitted_input_field_is_const() -> None:
 def test_text_tokenizer_const_format_keeps_the_word_field() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": "field",
                 "head_output": "all",
@@ -242,13 +242,13 @@ def test_text_tokenizer_unfiltered_format_uses_payload_names() -> None:
 def test_text_tokenizer_max_tokens_allows_at_limit() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": "x",
                 "max_tokens": 1,
                 "head_output": "all",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -265,13 +265,13 @@ def test_text_tokenizer_max_tokens_raises_when_exceeded() -> None:
 
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": "xy",
                 "max_tokens": 1,
                 "head_output": "all",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -289,13 +289,13 @@ def test_text_tokenizer_max_tokens_must_be_positive() -> None:
     with pytest.raises(ValueError, match="max_tokens must be >= 1"):
         Tokenizer(
             input_fields=[
-                {'descriptors': {'role': "sensor"},
+                {'tags': {'role': "sensor"},
                     "type": "text",
                     "format": "x",
                     "max_tokens": 0,
                     "head_output": "all",
                 },
-                {'descriptors': {'role': "sensor"},
+                {'tags': {'role': "sensor"},
                     "type": "text",
                     "input_field": "repeat_episode_index",
                     "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -320,17 +320,17 @@ def test_text_tokenizer_when_gates_cover_skip_literal_pattern() -> None:
 
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "reward",
                 "format": lambda ctx: f"{ctx['reward']:.0f}," if ('reward' in ctx and ctx['reward'] != 0.0) else "",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": lambda ctx: f',' if ('reward' in ctx and ctx['reward'] == 0.0) else "",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -353,12 +353,12 @@ def test_text_tokenizer_when_or_in_callable() -> None:
 
     tok = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "reward",
                 "format": lambda ctx: f"{ctx['reward']}" if when_any_reward(ctx) else "",
             },
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
         ],
         tokenizers={"default": _FakeTokenizer()},
     )
@@ -378,8 +378,8 @@ def test_text_tokenizer_requires_field_format() -> None:
     with pytest.raises(ValueError, match="requires format="):
         Tokenizer(
             input_fields=[
-                {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "observation", "head_output": "all"},
-                {'descriptors': {'role': "sensor"},
+                {'tags': {'role': "sensor"}, "type": "text", "input_field": "observation", "head_output": "all"},
+                {'tags': {'role': "sensor"},
                     "type": "text",
                     "input_field": "repeat_episode_index",
                     "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -392,7 +392,7 @@ def test_text_tokenizer_requires_field_format() -> None:
 def test_text_format_evaluates_expression_on_field() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": ',episode {repeat_episode_index+1}',
@@ -420,8 +420,8 @@ def test_optional_literal_text_uses_field_presence_and_roundtrips(tmp_path) -> N
     from mouse_core.data import load_tokenizer, save_tokenizer
 
     tok = Tokenizer(tokenizers={"default": _FakeTokenizer()}, input_fields=[
-        {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "inner_terminated", "format": ",terminated"},
-        {'descriptors': {'role': "sensor"}, "type": "token", "format": "\n", "head_output": "all"},
+        {'tags': {'role': "sensor"}, "type": "text", "input_field": "inner_terminated", "format": ",terminated"},
+        {'tags': {'role': "sensor"}, "type": "token", "format": "\n", "head_output": "all"},
     ])
     save_tokenizer(tokenizer=tok, path=tmp_path)
     loaded = load_tokenizer(repo_id_or_path=str(tmp_path), tokenizers={"default": _FakeTokenizer()})
@@ -437,13 +437,13 @@ def test_optional_literal_text_uses_field_presence_and_roundtrips(tmp_path) -> N
 def test_text_tokenizer_const_and_when_gated_unescape_braces() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "a", "format": '{{{a}}}'},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "a", "format": '{{{a}}}'},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": lambda ctx: f'{{-}}' if ('r' in ctx and ctx['r'] == 0) else "",
             },
-            {'descriptors': {'role': "sensor"}, "type": "text", "format": "{{c}}", "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "format": "{{c}}", "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -458,18 +458,18 @@ def test_text_tokenizer_const_and_when_gated_unescape_braces() -> None:
 def test_text_tokenizer_optional_missing_value_emits_nothing() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "a", "format": '{a},'},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "a", "format": '{a},'},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "r",
                 "format": lambda ctx: f"{ctx['r']}," if ('r' in ctx and ctx['r'] != 0.0) else "",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": lambda ctx: f',' if ('r' in ctx and ctx['r'] == 0.0) else "",
             },
-            {'descriptors': {'role': "sensor"}, "type": "text", "format": "\n", "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "format": "\n", "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -485,8 +485,8 @@ def test_text_tokenizer_optional_missing_value_emits_nothing() -> None:
 def test_missing_inputs_leave_constant_readout() -> None:
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "a", "format": '{a}'},
-            {'descriptors': {'role': "sensor"}, "type": "token", "format": "x", "head_output": "all"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "a", "format": '{a}'},
+            {'tags': {'role': "sensor"}, "type": "token", "format": "x", "head_output": "all"},
         ],
         tokenizers={"default": _FakeTokenizer()},
     )
@@ -501,7 +501,7 @@ def test_unknown_tokenizer_types_rejected() -> None:
 
     for kind in ("discrete", "fourier", "continuous", "learnable", "end"):
         with pytest.raises(ValueError, match="unknown tokenizer modality type"):
-            TokenizerModalitySpec(descriptors={'role': "sensor"}, type=kind, input_field="a")
+            TokenizerModalitySpec(tags={'role': "sensor"}, type=kind, input_field="a")
 
 
 def test_text_tokenizer_max_tokens_only_on_variable_length_types() -> None:
@@ -510,20 +510,20 @@ def test_text_tokenizer_max_tokens_only_on_variable_length_types() -> None:
     from mouse_core.data import TokenizerModalitySpec
 
     for kwargs in (
-        {'descriptors': {'role': "sensor"},
+        {'tags': {'role': "sensor"},
             "type": "token",
             "input_field": "a", "numeric_field": "a",
             "format": "*",
             "fourier_min": 0.0,
             "fourier_max": 1.0,
         },
-        {'descriptors': {'role': "sensor"}, "type": "token", "format": "\n"},
+        {'tags': {'role': "sensor"}, "type": "token", "format": "\n"},
     ):
         with pytest.raises(TypeError, match="does not accept max_tokens="):
             TokenizerModalitySpec(max_tokens=1, **kwargs)  # type: ignore[arg-type]
-    assert TokenizerModalitySpec(descriptors={'role': "sensor"}, type="image", input_field="img", max_tokens=4).max_tokens == 4
+    assert TokenizerModalitySpec(tags={'role': "sensor"}, type="image", input_field="img", max_tokens=4).max_tokens == 4
     assert (
-        TokenizerModalitySpec(descriptors={'role': "sensor"}, type="text", input_field="a", format='{a}', max_tokens=4).max_tokens
+        TokenizerModalitySpec(tags={'role': "sensor"}, type="text", input_field="a", format='{a}', max_tokens=4).max_tokens
         == 4
     )
 
@@ -560,20 +560,20 @@ def test_text_input_index_emits_each_element_in_field_order() -> None:
     seen: list[str] = []
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "format": "["},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "format": "["},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 0,
                 "format": '{observation:.2f}',
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 1,
                 "format": ',{observation:.2f}',
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": "]",
                 "head_output": "all",
@@ -589,7 +589,7 @@ def test_text_input_index_emits_each_element_in_field_order() -> None:
 
     first = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "format": '{observation:.2f}',
@@ -600,7 +600,7 @@ def test_text_input_index_emits_each_element_in_field_order() -> None:
     )
     second = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "format": ',{observation:.2f}',
@@ -615,13 +615,13 @@ def test_text_input_index_emits_each_element_in_field_order() -> None:
     seen.clear()
     swapped = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 1,
                 "format": '{observation:.2f}',
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 0,
@@ -647,7 +647,7 @@ def test_text_scalar_without_input_index_renders_once() -> None:
     seen: list[str] = []
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "format": '{observation:.2f}',
@@ -668,7 +668,7 @@ def test_text_input_index_rejects_bad_shapes() -> None:
 
     vector = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "format": '{observation}',
@@ -681,7 +681,7 @@ def test_text_input_index_rejects_bad_shapes() -> None:
 
     indexed = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 1,
@@ -699,7 +699,7 @@ def test_text_input_index_rejects_bad_shapes() -> None:
         encode_measurement(indexed, {"observation": [[1.25, -0.5], [0.0, 1.0]]})
 
     with pytest.raises(ValueError, match="input_index must be >= 0"):
-        TokenizerModalitySpec(descriptors={'role': "sensor"},
+        TokenizerModalitySpec(tags={'role': "sensor"},
             type="text", input_field="observation", input_index=-1, format='{observation}'
         )
 
@@ -711,13 +711,13 @@ def test_text_input_index_repeated_filters_and_rejected_types() -> None:
 
     Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 0,
                 "format": '{observation}',
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 1,
@@ -729,13 +729,13 @@ def test_text_input_index_repeated_filters_and_rejected_types() -> None:
     )
     Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 0,
                 "format": '{observation}',
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 0,
@@ -746,11 +746,11 @@ def test_text_input_index_repeated_filters_and_rejected_types() -> None:
         tokenizers={"default": _FakeTokenizer()},
     )
     with pytest.raises(ValueError, match="single input_field"):
-        TokenizerModalitySpec(descriptors={'role': "sensor"}, type="token", format="\n", input_index=0)
+        TokenizerModalitySpec(tags={'role': "sensor"}, type="token", format="\n", input_index=0)
     with pytest.raises(ValueError, match="single input_field"):
-        TokenizerModalitySpec(descriptors={'role': "sensor"}, type="text", format="c", input_index=0)
+        TokenizerModalitySpec(tags={'role': "sensor"}, type="text", format="c", input_index=0)
     with pytest.raises(TypeError, match="does not accept input_index="):
-        TokenizerModalitySpec(descriptors={'role': "sensor"}, type="image", input_field="img", input_index=0)
+        TokenizerModalitySpec(tags={'role': "sensor"}, type="image", input_field="img", input_index=0)
 
 
 def test_text_input_index_roundtrip(tmp_path) -> None:
@@ -758,14 +758,14 @@ def test_text_input_index_roundtrip(tmp_path) -> None:
 
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "format": "["},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "format": "["},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 0,
                 "format": '{observation:.2f}',
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "observation",
                 "input_index": 1,
@@ -791,8 +791,8 @@ def test_token_modality_is_single_embed_row() -> None:
         hidden_dim=D,
         embed_tokens=emb,
         tokenizer=IntIdTokenizer(),
-        input_fields=[{'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
-            {'descriptors': {'role': "sensor"},
+        input_fields=[{'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -825,9 +825,9 @@ def test_text_tokenizer_tokenizes_each_field_separately() -> None:
         tokenizer=_CaptureTok(),
         embed_tokens=emb,
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "observation", "format": 'o={observation}'},
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": 'a={action}'},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "observation", "format": 'o={observation}'},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": 'a={action}'},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -851,9 +851,9 @@ def test_identity_embed_image_token_ids() -> None:
         embed_tokens=emb,
         image_tokenizer=fake_image_tok,
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "observation", "format": '{observation}'},
-            {'descriptors': {'role': "sensor"}, "type": "image", "input_field": "pixels"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "observation", "format": '{observation}'},
+            {'tags': {'role': "sensor"}, "type": "image", "input_field": "pixels"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -919,13 +919,13 @@ def test_repeat_episode_index_emits_only_on_step_zero() -> None:
 
     tok = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f",e={ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": "\n",
                 "max_tokens": 1,
@@ -962,8 +962,8 @@ def test_repeat_episode_index_emits_only_on_step_zero() -> None:
 def test_token_repeat_episode_index_emits_only_on_step_zero() -> None:
     tok = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "repeat_episode_index",
                 "format": lambda ctx: f"{ctx['repeat_episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",
@@ -987,7 +987,7 @@ def test_removed_when_keyword_is_rejected() -> None:
         Tokenizer(
             tokenizers={"default": _FakeTokenizer()},
             input_fields=[
-                {'descriptors': {'role': "sensor"},
+                {'tags': {'role': "sensor"},
                     "type": "text",
                     "input_field": "repeat_episode_index",
                     "format": '{repeat_episode_index}',
@@ -1001,11 +1001,11 @@ def test_removed_when_keyword_is_rejected() -> None:
 def test_constant_format_callback_controls_emission() -> None:
     tok = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "format": lambda ctx: f'x' if ('step_index' in ctx and ctx['step_index'] == 0) else "",
             },
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
         ],
         tokenizers={"default": _FakeTokenizer()},
     )
@@ -1031,13 +1031,13 @@ def test_numeric_field_tokenizes_star_and_stores_scaled_value() -> None:
 
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "action",
                 "format": '{action}',
                 "head_output": "all",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "token",
                 "input_field": "observation", "numeric_field": "observation", "numeric_index": 0,
                 "input_index": 0,
@@ -1045,7 +1045,7 @@ def test_numeric_field_tokenizes_star_and_stores_scaled_value() -> None:
                 "fourier_min": -4.8,
                 "fourier_max": 4.8,
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "token",
                 "input_field": "observation", "numeric_field": "observation", "numeric_index": 1,
                 "input_index": 1,
@@ -1076,10 +1076,10 @@ def test_zero_numeric_values_keep_their_mask_through_prefix_packing_and_embeddin
 
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "token", "input_field": "prefix", "numeric_field": "prefix", "format": "*",
+            {'tags': {'role': "sensor"}, "type": "token", "input_field": "prefix", "numeric_field": "prefix", "format": "*",
              "fourier_min": -1., "fourier_max": 1.},
-            {'descriptors': {'role': "sensor"}, "type": "token", "format": "*", "head_output": "all"},
-            {'descriptors': {'role': "sensor"}, "type": "token", "input_field": "observation", "numeric_field": "observation", "format": "*",
+            {'tags': {'role': "sensor"}, "type": "token", "format": "*", "head_output": "all"},
+            {'tags': {'role': "sensor"}, "type": "token", "input_field": "observation", "numeric_field": "observation", "format": "*",
              "fourier_min": -1., "fourier_max": 1.},
         ],
         tokenizers={"default": _FakeTokenizer()},
@@ -1132,10 +1132,10 @@ def test_token_with_numeric_addition_allows_formatted_text() -> None:
 
     from mouse_core.data import TokenizerModalitySpec
 
-    TokenizerModalitySpec(descriptors={'role': "sensor"}, type="token",
+    TokenizerModalitySpec(tags={'role': "sensor"}, type="token",
         input_field="observation", numeric_field="observation",
         format='{observation}', fourier_min=0., fourier_max=1.)
-    TokenizerModalitySpec(descriptors={'role': "sensor"},
+    TokenizerModalitySpec(tags={'role': "sensor"},
         type="token",
         input_field="x", numeric_field="x",
         format="field",
@@ -1144,7 +1144,7 @@ def test_token_with_numeric_addition_allows_formatted_text() -> None:
     )
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "token",
                 "input_field": "x", "numeric_field": "x",
                 "format": "field",
@@ -1165,9 +1165,9 @@ def test_numeric_requires_distinct_finite_bounds() -> None:
     from mouse_core.data import TokenizerModalitySpec
 
     with pytest.raises(ValueError, match="fourier_min"):
-        TokenizerModalitySpec(descriptors={'role': "sensor"}, type="token", input_field="a", numeric_field="a", format="*")
+        TokenizerModalitySpec(tags={'role': "sensor"}, type="token", input_field="a", numeric_field="a", format="*")
     with pytest.raises(ValueError, match="positive range"):
-        TokenizerModalitySpec(descriptors={'role': "sensor"},
+        TokenizerModalitySpec(tags={'role': "sensor"},
             type="token",
             input_field="a", numeric_field="a",
             format="*",
@@ -1175,7 +1175,7 @@ def test_numeric_requires_distinct_finite_bounds() -> None:
             fourier_max=1.0,
         )
     with pytest.raises(ValueError, match="require numeric_field"):
-        TokenizerModalitySpec(descriptors={'role': "sensor"},
+        TokenizerModalitySpec(tags={'role': "sensor"},
             type="text",
             input_field="a",
             format='{a}',
@@ -1185,7 +1185,7 @@ def test_numeric_requires_distinct_finite_bounds() -> None:
     with pytest.raises(TypeError, match="tokenizers"):
         Tokenizer(  # type: ignore[call-arg]
             input_fields=[
-                {'descriptors': {'role': "sensor"},
+                {'tags': {'role': "sensor"},
                     "type": "token",
                     "input_field": "a", "numeric_field": "a",
                     "format": "*",
@@ -1202,8 +1202,8 @@ def test_numeric_config_roundtrip(tmp_path) -> None:
 
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}', "head_output": "all"},
+            {'tags': {'role': "sensor"},
                 "type": "token",
                 "input_field": "observation", "numeric_field": "observation", "numeric_index": 0,
                 "input_index": 0,
@@ -1235,13 +1235,13 @@ def test_numeric_embed_adds_fourier_of_the_scaled_value() -> None:
 
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "action",
                 "format": '{action}',
                 "head_output": "all",
             },
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "token",
                 "input_field": "observation", "numeric_field": "observation",
                 "format": "*",
@@ -1299,8 +1299,8 @@ def test_token_field_emits_one_text_token() -> None:
 
     tokenizer = Tokenizer(
         input_fields=[
-            {'descriptors': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
-            {'descriptors': {'role': "sensor"}, "type": "token", "format": "\n", "head_output": "all"},
+            {'tags': {'role': "sensor"}, "type": "text", "input_field": "action", "format": '{action}'},
+            {'tags': {'role': "sensor"}, "type": "token", "format": "\n", "head_output": "all"},
         ],
         tokenizers={"default": _FakeTokenizer()},
     )
@@ -1308,16 +1308,16 @@ def test_token_field_emits_one_text_token() -> None:
     assert step.token_ids.tolist() == _encoded("0") + _encoded("\n")
     assert step.head_mask.tolist() == [False, True]
     wide = Tokenizer(
-        input_fields=[{'descriptors': {'role': "sensor"}, "type": "token", "format": "ab", "head_output": "all"}],
+        input_fields=[{'tags': {'role': "sensor"}, "type": "token", "format": "ab", "head_output": "all"}],
         tokenizers={"default": _FakeTokenizer()},
     )
     with pytest.raises(ValueError, match="expected 1"):
         encode_measurement(wide, {})
-    assert TokenizerModalitySpec(descriptors={'role': "sensor"}, type="token", format="x", input_field="a").input_field == "a"
+    assert TokenizerModalitySpec(tags={'role': "sensor"}, type="token", format="x", input_field="a").input_field == "a"
     with pytest.raises(TypeError, match="max_tokens"):
-        TokenizerModalitySpec(descriptors={'role': "sensor"}, type="token", format="\n", max_tokens=1)
+        TokenizerModalitySpec(tags={'role': "sensor"}, type="token", format="\n", max_tokens=1)
     with pytest.raises(TypeError, match="max_tokens"):
-        TokenizerModalitySpec(descriptors={'role': "sensor"},
+        TokenizerModalitySpec(tags={'role': "sensor"},
             type="token",
             input_field="a", numeric_field="a",
             format="*",
@@ -1325,7 +1325,7 @@ def test_token_field_emits_one_text_token() -> None:
             fourier_max=1.0,
             max_tokens=1,
         )
-    assert TokenizerModalitySpec(descriptors={'role': "sensor"}, type="token", format="{value}").input_field is None
+    assert TokenizerModalitySpec(tags={'role': "sensor"}, type="token", format="{value}").input_field is None
 
 
 def test_frequency_count_is_not_a_constructor_setting() -> None:

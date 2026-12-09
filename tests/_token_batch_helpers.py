@@ -40,7 +40,7 @@ def token_tokenizer(
     ``head_output="all"``. Reward floats stay on ``objective_fields`` only.
     """
     input_fields: list[dict[str, Any]] = [
-        {'descriptors': {'role': "sensor"}, "type": "text", "input_field": name, "format": "{" + name + "}"} for name in fields
+        {'tags': {'role': "sensor"}, "type": "text", "input_field": name, "format": "{" + name + "}"} for name in fields
     ]
     if input_fields:
         input_fields[-1]["head_output"] = "all"
@@ -53,7 +53,7 @@ def token_tokenizer(
         )
         input_fields.insert(
             head_at,
-            {'descriptors': {'role': "sensor"},
+            {'tags': {'role': "sensor"},
                 "type": "text",
                 "input_field": "episode_index",
                 "format": lambda ctx: f"{ctx['episode_index']}" if ('step_index' in ctx and ctx['step_index'] == 0) else "",

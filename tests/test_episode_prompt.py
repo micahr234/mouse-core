@@ -32,7 +32,7 @@ def test_complete_outer_episodes_each_get_one_visible_prompt(num_workers):
         if field.input_field == "_episode_start"
     )
     prompt = prompt_field.format
-    assert isinstance(prompt, str) and (prompt_field.descriptors or {}).get('role') == "lifecycle"
+    assert isinstance(prompt, str) and (prompt_field.tags or {}).get('role') == "lifecycle"
     ranges = partial(environment_episode_ranges, protocol=FROZENLAKE_PROTOCOL)
     samples = [log[start:end] for start, end in ranges(log)]
     assert len(samples) == 2

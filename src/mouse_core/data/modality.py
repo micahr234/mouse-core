@@ -45,9 +45,9 @@ class EmbeddingComponentSpec:
             raise ValueError("Embedding optional must be boolean")
         if self.source is not None:
             if (not isinstance(self.source, (list, tuple)) or len(self.source) < 2
-                    or self.source[0] not in ("descriptors", "payload")
+                    or self.source[0] not in ("tags", "payload")
                     or any(type(k) not in (str, int) for k in self.source[1:])):
-                raise ValueError("Embedding source must be a descriptors/payload path")
+                raise ValueError("Embedding source must be a tags/payload path")
             self.source = tuple(self.source)
         if self.type == "token":
             if not isinstance(self.tokenizer, str) or not self.tokenizer or self.encoder is not None:
@@ -61,9 +61,9 @@ class EmbeddingComponentSpec:
 
 @dataclass
 class TokenizerModalitySpec:
-    """An ordered token emission with optional descriptor and payload filters.
+    """An ordered token emission with optional tag and payload filters.
 
-    Omitted descriptors match every event; supplied keys must all match. ``input_field`` may be a name or
+    Omitted tags match every event; supplied keys must all match. ``input_field`` may be a name or
     a list of names; the declaration runs when any selected value is present
     and non-None. Omit it to expose the entire payload and run on every event.
     Missing selected names are None. False, zero and empty strings are present.
@@ -84,16 +84,16 @@ class TokenizerModalitySpec:
 
     Numeric inputs emit one Fourier value token, without a categorical base.
     Add a field identity explicitly through embeddings when needed.
-    Numeric additions use payload fields; position additions use descriptor fields and explicit
+    Numeric additions use payload fields; position additions use tag fields and explicit
     finite Fourier bounds (min < max), scaled to [-1,1] without clipping.
     Missing additions contribute nothing. Numeric projections are specific to
-    (descriptor filter, numeric_field); positions share a projection.
+    (tag filter, numeric_field); positions share a projection.
     Filters may overlap or repeat; declarations always emit in list order.
     """
 
     type: str
     embeddings: Sequence[dict | EmbeddingComponentSpec] = field(default_factory=tuple)
-    descriptors: Mapping[str, Any] | None = None
+    tags: Mapping[str, Any] | None = None
     tokenizer: str | None = None
     special: bool = False
     input_field: str | Sequence[str] | None = None
@@ -145,7 +145,7 @@ class TokenizerModalitySpec:
                 raise ValueError("Numeric bounds require a finite positive range (min < max)")
             self.fourier_min, self.fourier_max = lo, hi
         if self.position_field is not None and (not isinstance(self.position_field, str) or not self.position_field):
-            raise ValueError("position_field must be a nonempty descriptor field name")
+            raise ValueError("position_field must be a nonempty tag field name")
         if self.position_field is None:
             if self.position_fourier_min is not None or self.position_fourier_max is not None:
                 raise ValueError("Position bounds require position_field")
@@ -161,9 +161,9 @@ class TokenizerModalitySpec:
             raise ValueError("tokenizer must be a nonempty backend name")
         if type(self.special) is not bool or (self.special and (self.type or "").lower() != "token"):
             raise ValueError("special=True is supported only for token fields")
-        if self.descriptors is not None:
-            from mouse_core.data.events import _descriptors
-            self.descriptors = _descriptors(self.descriptors)
+        if self.tags is not None:
+            from mouse_core.data.events import _tags
+            self.tags = _tags(self.tags)
         if self.input_field is not None:
             names = (self.input_field,) if isinstance(self.input_field, str) else self.input_field
             if not isinstance(names, (list, tuple)) or not names:

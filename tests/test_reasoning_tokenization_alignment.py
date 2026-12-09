@@ -51,7 +51,7 @@ def repeated_events():
         (3, 'observation', {'observation': 9, 'inner_truncated': True}),
         (3, 'lifecycle', {'_truncated': True}),
     ]
-    return [dict(episode_index=3, step_index=step, descriptors={'role': provider}, payload=payload)
+    return [dict(episode_index=3, step_index=step, tags={'role': provider}, payload=payload)
             for step, provider, payload in rows]
 
 

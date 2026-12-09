@@ -70,18 +70,18 @@ def _collect_outputs(filename, outputs, *, oracle_values=True, inference_chunks=
 
         def step(self, actions):
             log = namespace['logs'][0]
-            assert all(event['payload'] for event in log if event['descriptors']['role'] == 'lifecycle')
+            assert all(event['payload'] for event in log if event['tags']['role'] == 'lifecycle')
             if self.index:
-                previous = next(event for event in reversed(log.events) if event['descriptors']['role'] in ('observation', 'request'))
+                previous = next(event for event in reversed(log.events) if event['tags']['role'] in ('observation', 'request'))
                 assert previous['payload'].get('action_requested', False) is self.requested
             # The request remains the latest row until its action has executed.
             if self.requested:
-                assert log.last_event['descriptors']['role'] == 'request'
+                assert log.last_event['tags']['role'] == 'request'
                 assert log.last_event['payload'] == {'action_requested': True}
                 assert int(actions[0]) == 2
             else:
                 new_task = self.index == 0 or any(outputs[self.index - 1][-2:])
-                assert log.last_event['descriptors']['role'] == 'lifecycle' if new_task else log.last_event['descriptors']['role'] in ('observation', 'reward')
+                assert log.last_event['tags']['role'] == 'lifecycle' if new_task else log.last_event['tags']['role'] in ('observation', 'reward')
             step, reward, inner_terminal, inner_truncated, terminal, truncated = outputs[self.index]
             self.index += 1
             self.requested = not (inner_terminal or inner_truncated or terminal or truncated)
@@ -165,7 +165,7 @@ def test_collector_logs_oracle_values_only_when_an_action_is_requested(ending):
     ])
     for row in rows:
         assert ('_q_star' in row) == row.get('action_requested', False)
-    payloads = [event['payload'] for event in log if event['descriptors']['role'] == 'observation' and 'observation' in event['payload']]
+    payloads = [event['payload'] for event in log if event['tags']['role'] == 'observation' and 'observation' in event['payload']]
     assert ['_q_star' in payload for payload in payloads] == [True, False, True]
     assert [payload.get('repeat_episode_index') for payload in payloads] == [
         0, None, 0 if ending[2] or ending[3] else 1,
@@ -213,10 +213,10 @@ def test_collector_uses_constant_oracle_probability_only_for_requested_actions(p
             reset = index in (0, 3, 5, 7)
             if reset:
                 assert actions == (None,)
-                assert log.last_event['descriptors']['role'] == ('lifecycle' if index in (0, 5) else 'observation')
+                assert log.last_event['tags']['role'] == ('lifecycle' if index in (0, 5) else 'observation')
             else:
                 assert type(actions[0]) is int
-                assert log.last_event['descriptors']['role'] == 'request'
+                assert log.last_event['tags']['role'] == 'request'
                 assert log.last_event['payload'] == {'action_requested': True}
             inner_end = index in (2, 4, 6, 8)
             outer_end = index in (4, 8)
@@ -266,14 +266,14 @@ def test_collectors_save_repeat_indices_only_on_inner_resets(filename):
     ])
     dataset = log.to_store().to_dataset()
     persisted = EventLog.from_dataset(dataset)
-    outputs = [event['payload'] for event in persisted.events if event['descriptors']['role'] == 'lifecycle' and '_episode_start' in event['payload']]
+    outputs = [event['payload'] for event in persisted.events if event['tags']['role'] == 'lifecycle' and '_episode_start' in event['payload']]
     replayed = list(read_frozenlake(dataset))
     assert outputs == [{'_episode_start': True}, {'_episode_start': True}]
     assert persisted.events == log.events
     assert all('repeat_episode_index' not in event['payload']
-               for event in persisted if event['descriptors']['role'] != 'observation')
+               for event in persisted if event['tags']['role'] != 'observation')
     assert [event['payload'].get('repeat_episode_index') for event in persisted
-            if event['descriptors']['role'] == 'observation' and 'observation' in event['payload']] == [0, None, None, 1, None, 0, None, 1, None]
+            if event['tags']['role'] == 'observation' and 'observation' in event['payload']] == [0, None, None, 1, None, 0, None, 1, None]
     for rows in (live_rows, replayed):
         assert [row.get('repeat_episode_index') for row in rows] == [
             0, None, None, 1, None, 0, None, 1, None,
@@ -296,9 +296,9 @@ def test_collectors_save_repeat_indices_only_on_inner_resets(filename):
 def test_frozenlake_collectors_omit_zero_rewards_and_false_flags(filename):
     log, live_rows = _frozenlake_episode(filename)
     persisted = EventLog.from_dataset(log.to_store().to_dataset())
-    outputs = [event['payload'] for event in persisted.events if event['descriptors']['role'] == 'observation' and 'observation' in event['payload']]
+    outputs = [event['payload'] for event in persisted.events if event['tags']['role'] == 'observation' and 'observation' in event['payload']]
     assert all('reward' not in output for output in outputs)
-    assert [e['payload']['reward'] for e in persisted if e['descriptors']['role'] == 'reward'] == [1.]
+    assert [e['payload']['reward'] for e in persisted if e['tags']['role'] == 'reward'] == [1.]
     for event in persisted:
         for field in ('_episode_start', '_terminated', '_truncated',
                       'inner_terminated', 'inner_truncated'):
@@ -481,16 +481,16 @@ def test_existing_collector_records_events(filename):
             namespace.update(NUM_ENVS=1, REPEAT_COUNT=2, MAX_STEPS_PER_EPISODE=3, STEPS_PER_ENV=12)
         for store in namespace['stores']:
             dataset = store.to_dataset()
-            assert set(dataset.column_names) == {'descriptors', 'payload', 'episode_index', 'step_index'}
+            assert set(dataset.column_names) == {'tags', 'payload', 'episode_index', 'step_index'}
             log = EventLog.from_dataset(dataset)
             decisions = list((read_frozenlake if filename.startswith("01_") else environment_decisions)(dataset))
             assert len(decisions) == 12
             assert len(log) > len(decisions)
             assert 'action' not in decisions[0]
-            agents = [e['payload'] for e in log.events if e['descriptors']['role'] == 'action']
+            agents = [e['payload'] for e in log.events if e['tags']['role'] == 'action']
             assert all(payload['action'] is not None for payload in agents)
             assert all(not {'episode_index', 'step_index'} & payload.keys() for payload in agents)
-            assert all('action' not in e['payload'] for e in log.events if e['descriptors']['role'] == 'observation')
+            assert all('action' not in e['payload'] for e in log.events if e['tags']['role'] == 'observation')
             if filename.startswith('17_'):
                 assert all({'cart_position', 'pole_angle'} <= row.keys() for row in decisions)
                 assert all('observation' not in row for row in decisions)
@@ -534,7 +534,7 @@ def test_request_is_followed_by_only_the_executed_action(filename):
         (0, 0., False, False, False, False),
         (1, 1., True, False, True, False),
     ], executed_action=1)
-    assert [e['descriptors']['role'] for e in log] == [
+    assert [e['tags']['role'] for e in log] == [
         'lifecycle', 'observation', 'request', 'action',
         'observation', 'reward', 'observation', 'lifecycle',
     ]

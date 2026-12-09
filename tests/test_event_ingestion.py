@@ -15,12 +15,12 @@ from mouse_core.data import (
 
 def episode():
     log = EventLog()
-    log.append(descriptors={'role': 'lifecycle'}, episode_index=0, step_index=0,
+    log.append(tags={'role': 'lifecycle'}, episode_index=0, step_index=0,
                payload={'episode_start': True})
     record_environment_output(log,  episode_index=0, step_index=0,
                payload={'observation': [0.], 'info': {'map': ['SFG'], 'q_star': [1., 0.]},
                         'action_requested': True})
-    log.append(descriptors={'role': 'action'}, episode_index=0, step_index=1,
+    log.append(tags={'role': 'action'}, episode_index=0, step_index=1,
                payload={'action': 0, 'note': 'quoted " and newline\n'})
     record_environment_output(log,  episode_index=0, step_index=1,
                payload={'observation': [1.], 'reward': 1., 'terminated': True})
@@ -31,7 +31,7 @@ def test_append_owns_nested_payload_and_cached_export():
     values = np.array([1., 2.])
     payload = {'vector': values, 'nested': {'pair': (True, None)}}
     log = EventLog()
-    assert log.append(descriptors={'role': 'sensor'}, payload=payload) is None
+    assert log.append(tags={'role': 'sensor'}, payload=payload) is None
     values[0] = 9.
     payload['nested']['pair'] = ('changed',)
     log.events[0]['payload']['vector'][1] = 8.
@@ -42,14 +42,14 @@ def test_append_owns_nested_payload_and_cached_export():
 
 
 @pytest.mark.parametrize('invalid', [
-    {'descriptors': ''}, {'payload': {'bad': float('nan')}}, {'step_index': -1},
+    {'tags': ''}, {'payload': {'bad': float('nan')}}, {'step_index': -1},
 ])
 def test_failed_append_keeps_export_aligned(invalid):
     log = EventLog()
-    log.append(descriptors={'role': 'sensor'}, payload={'value': 1})
+    log.append(tags={'role': 'sensor'}, payload={'value': 1})
     with pytest.raises(ValueError):
-        log.append(**{'descriptors': {'role': 'sensor'}, 'payload': {}, **invalid})
-    log.append(descriptors={'role': 'sensor'}, payload={'value': 2})
+        log.append(**{'tags': {'role': 'sensor'}, 'payload': {}, **invalid})
+    log.append(tags={'role': 'sensor'}, payload={'value': 2})
     assert [json.loads(row['payload']) for row in log.to_dataset().to_list()] == [
         {'value': 1}, {'value': 2},
     ]
@@ -103,7 +103,7 @@ def test_owned_log_transfer_remaps_only_episode_header_without_aliasing():
     assert log.to_dataset().to_list() == original
     log.events[4]['payload']['observation'][0] = 99
     store[:][-1]['payload'] = '{}'
-    log.append(descriptors={'role': 'sensor'}, payload={'new': True})
+    log.append(tags={'role': 'sensor'}, payload={'new': True})
     assert store[:] == expected
     assert type(store[0][0]['episode_index']) is int
 
@@ -123,10 +123,10 @@ def test_raw_batch_failure_rolls_back_all_new_events(failure):
     original = store[:]
 
     def records():
-        yield {'descriptors': {'role': 'sensor'}, 'payload': [1]}
+        yield {'tags': {'role': 'sensor'}, 'payload': [1]}
         if failure == 'iterator_exception':
             raise RuntimeError('source failed')
-        yield {'descriptors': '', 'payload': [2]}
+        yield {'tags': '', 'payload': [2]}
 
     with pytest.raises((ValueError, RuntimeError)):
         store.extend(records())
@@ -137,7 +137,7 @@ def test_raw_and_owned_batches_preserve_arbitrary_json_payloads():
     log = EventLog()
     payloads = ['{"value":2}', None, [1], {3: np.array([4.])}, False]
     for payload in payloads:
-        log.append(descriptors={'role': 'sensor'}, payload=payload)
+        log.append(tags={'role': 'sensor'}, payload=payload)
     raw = Datastore()
     raw.extend(iter(log.events))
     owned = Datastore()
@@ -157,20 +157,20 @@ def test_provider_subclass_keeps_existing_decode_and_persistence_normalization()
             return 'persisted-provider'
 
     log = EventLog()
-    log.append(descriptors={'role': Provider('lifecycle')}, episode_index=0,
+    log.append(tags={'role': Provider('lifecycle')}, episode_index=0,
                payload={'episode_start': True})
-    log.append(descriptors={'role': Provider('observation')}, episode_index=0, payload={})
-    log.append(descriptors={'role': Provider('lifecycle')}, episode_index=0, payload={'terminated': True})
+    log.append(tags={'role': Provider('observation')}, episode_index=0, payload={})
+    log.append(tags={'role': Provider('lifecycle')}, episode_index=0, payload={'terminated': True})
     validate_environment_events(log, require_complete=True)
     validate_latest_environment_step(log)
-    assert json.loads(latest_environment_packet(log))[-1]['descriptors']['role'] == 'lifecycle'
+    assert json.loads(latest_environment_packet(log))[-1]['tags']['role'] == 'lifecycle'
     persisted = log.to_dataset().to_list()
     assert log.to_store()[:] == persisted
 
 
-def test_owned_transfer_uses_cached_descriptor_json():
+def test_owned_transfer_uses_cached_tag_json():
     log = EventLog()
-    log.append(descriptors={'instrument': {'serial': 2}}, payload=[2])
+    log.append(tags={'instrument': {'serial': 2}}, payload=[2])
     store = Datastore()
     store.extend_event_log(log)
     assert EventLog.from_dataset(store.to_dataset()).events == log.events
@@ -183,11 +183,11 @@ def test_concurrent_appends_return_their_own_snapshot_and_preserve_encodings():
         for index in range(100):
             payload = {'worker': worker, 'values': [index, index + 1]}
             if index % 2:
-                result = log.event(descriptors={'role': 'sensor'}, payload=payload)
+                result = log.event(tags={'role': 'sensor'}, payload=payload)
                 assert result['payload'] == payload
                 result['payload']['values'][0] = -1
             else:
-                log.append(descriptors={'role': 'sensor'}, payload=payload)
+                log.append(tags={'role': 'sensor'}, payload=payload)
             payload['values'][0] = -2
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -211,9 +211,9 @@ def test_concurrent_appends_return_their_own_snapshot_and_preserve_encodings():
 ])
 def test_append_environment_output_matches_recording_without_returned_copies(payload, monkeypatch):
     from mouse_core.data import append_environment_output
-    descriptors = {'stream': {'name': 'lake'}, 'time': 2.5}
+    tags = {'stream': {'name': 'lake'}, 'time': 2.5}
     reference, appended = EventLog(), EventLog()
-    returned = record_environment_output(reference, descriptors=descriptors, payload=payload,
+    returned = record_environment_output(reference, tags=tags, payload=payload,
                                          episode_index=0, step_index=0)
     expected = reference.to_dataset().to_list()
 
@@ -221,10 +221,10 @@ def test_append_environment_output_matches_recording_without_returned_copies(pay
         raise AssertionError('Append-only recording must not request returned event snapshots')
 
     monkeypatch.setattr(EventLog, 'event', unwanted_copy)
-    assert append_environment_output(appended, descriptors=descriptors, payload=payload,
+    assert append_environment_output(appended, tags=tags, payload=payload,
                                      episode_index=0, step_index=0) is None
     payload['observation'][0] = 99.
-    descriptors['stream']['name'] = 'changed'
+    tags['stream']['name'] = 'changed'
     returned[0]['payload']['observation'][0] = 88.
     assert appended.to_dataset().to_list() == reference.to_dataset().to_list() == expected
 
@@ -238,7 +238,7 @@ def test_owned_latest_step_does_not_repeat_json_normalization(monkeypatch):
         raise AssertionError('Owned records are already normalized on append')
 
     monkeypatch.setattr(module, '_json', repeated_normalization)
-    monkeypatch.setattr(module, '_descriptors', repeated_normalization)
+    monkeypatch.setattr(module, '_tags', repeated_normalization)
     validate_latest_environment_step(log)
     assert latest_environment_decision(log) == expected
     assert latest_environment_packet(log) == expected['events']

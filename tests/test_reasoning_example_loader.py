@@ -20,7 +20,7 @@ def example(request):
 
 def test_loader_skips_partial_prefixes_and_unfinished_tails(example):
     complete = recorded_stores(episodes=1)[0]
-    events = [dict(row, descriptors=json.loads(row['descriptors']), payload=json.loads(row['payload'])) for row in complete.to_dataset().to_list()]
+    events = [dict(row, tags=json.loads(row['tags']), payload=json.loads(row['payload'])) for row in complete.to_dataset().to_list()]
     partial, unfinished = Datastore(name='partial'), Datastore(name='unfinished')
     for event in events[2:]:
         partial.append(data=event)

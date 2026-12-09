@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import json
 
-from mouse_core.data.events import EventLog, EVENT_FIELDS, INDEX_FIELDS, _indices, _json, _descriptors
+from mouse_core.data.events import EventLog, EVENT_FIELDS, INDEX_FIELDS, _indices, _json, _tags
 
 
 @dataclass(frozen=True)
@@ -46,20 +46,20 @@ def _results(protocol):
 
 
 def _record(event, *, encoded_payload, normalized=False):
-    if not {'descriptors', "payload"} <= set(event):
-        raise ValueError("Expected descriptor/payload event records")
-    payload, descriptors = event["payload"], event["descriptors"]
+    if not {'tags', "payload"} <= set(event):
+        raise ValueError("Expected tag/payload event records")
+    payload, tags = event["payload"], event["tags"]
     if encoded_payload:
         if isinstance(payload, str):
             payload = json.loads(payload)
-        if isinstance(descriptors, str):
-            descriptors = json.loads(descriptors)
+        if isinstance(tags, str):
+            tags = json.loads(tags)
     if not isinstance(payload, Mapping):
         raise ValueError("Environment protocol payloads must be JSON objects")
     record = {key: value for key, value in event.items() if key not in INDEX_FIELDS or value is not None}
     if normalized:
         return record
-    return json.loads(_json({**record, "descriptors": _descriptors(descriptors), "payload": payload}))
+    return json.loads(_json({**record, "tags": _tags(tags), "payload": payload}))
 
 
 def _validate_environment_payload(payload, *, protocol=_DEFAULT_PROTOCOL):
@@ -92,48 +92,48 @@ def _headers(event):
     return indices
 
 
-def _environment_output_records(*, payload, descriptors, protocol, indices):
+def _environment_output_records(*, payload, tags, protocol, indices):
     """Split one result into the ordered records shared by both writers."""
-    descriptors = _descriptors({} if descriptors is None else descriptors)
+    tags = _tags({} if tags is None else tags)
     observation = {k: v for k, v in payload.items()
                    if k not in {"reward", "action_requested", protocol.terminated, protocol.truncated}
                    and not (k in _INNER_ENDINGS and "reward" in payload)}
-    yield dict(descriptors={**descriptors, "role": "observation"}, payload=observation, **indices)
+    yield dict(tags={**tags, "role": "observation"}, payload=observation, **indices)
     if "reward" in payload:
-        yield dict(descriptors={**descriptors, "role": "reward"}, payload={"reward": payload["reward"]}, **indices)
+        yield dict(tags={**tags, "role": "reward"}, payload={"reward": payload["reward"]}, **indices)
     trailing = {k: v for k, v in payload.items() if k in _INNER_ENDINGS}
     if "reward" in payload and trailing:
-        yield dict(descriptors={**descriptors, "role": "observation"}, payload=trailing, **indices)
+        yield dict(tags={**tags, "role": "observation"}, payload=trailing, **indices)
     if "action_requested" in payload:
-        yield dict(descriptors={**descriptors, "role": "request"},
+        yield dict(tags={**tags, "role": "request"},
                    payload={"action_requested": payload["action_requested"]}, **indices)
     ending = {name: payload[name] for name in (protocol.terminated, protocol.truncated) if name in payload}
     if ending:
-        yield dict(descriptors={**descriptors, "role": "lifecycle"}, payload=ending, **indices)
+        yield dict(tags={**tags, "role": "lifecycle"}, payload=ending, **indices)
 
 
-def append_environment_output(log, *, payload, descriptors=None, protocol=_DEFAULT_PROTOCOL, **indices):
+def append_environment_output(log, *, payload, tags=None, protocol=_DEFAULT_PROTOCOL, **indices):
     """Append owned Gym-result records without creating returned event copies."""
-    for record in _environment_output_records(payload=payload, descriptors=descriptors,
+    for record in _environment_output_records(payload=payload, tags=tags,
                                                protocol=protocol, indices=indices):
         log.append(**record)
 
 
-def record_environment_output(log, *, payload, descriptors=None, protocol=_DEFAULT_PROTOCOL, **indices):
+def record_environment_output(log, *, payload, tags=None, protocol=_DEFAULT_PROTOCOL, **indices):
     """Append Gym-result records and return independent snapshots of those rows.
 
     Inner episode endings are observable task state; outer endings belong to
     lifecycle. Use append_environment_output when no returned rows are needed.
     """
     return [log.event(**record) for record in _environment_output_records(
-        payload=payload, descriptors=descriptors, protocol=protocol, indices=indices)]
+        payload=payload, tags=tags, protocol=protocol, indices=indices)]
 
 
 def _packet_json(packet, *, payload_json=None):
     if payload_json is not None:
         return "[" + ",".join(
             "{" + ",".join(json.dumps(key) + ":" + (
-                encoded[1] if key == "payload" else encoded[0] if key == "descriptors" else
+                encoded[1] if key == "payload" else encoded[0] if key == "tags" else
                 json.dumps(event[key], separators=(",", ":"), allow_nan=False)
             ) for key in EVENT_FIELDS + INDEX_FIELDS if key in event) + "}"
             for event, encoded in zip(packet, payload_json, strict=True)
@@ -152,7 +152,7 @@ def _step_packets(events, *, protocol=_DEFAULT_PROTOCOL, normalized=False):
     packet, headers, has_observation = [], None, False
     for source in sources:
         event = _record(source, encoded_payload=not normalized, normalized=normalized)
-        if event['descriptors'].get('role') not in ('lifecycle', 'action', 'observation', 'reward', 'request'):
+        if event['tags'].get('role') not in ('lifecycle', 'action', 'observation', 'reward', 'request'):
             raise ValueError('Environment protocol requires lifecycle, action, observation, reward or request roles')
         current = _headers(event)
         explicit = headers is not None and ("step_index" in current or "step_index" in headers)
@@ -160,9 +160,9 @@ def _step_packets(events, *, protocol=_DEFAULT_PROTOCOL, normalized=False):
             current != headers if explicit else
             current["episode_index"] != headers["episode_index"] or (
                 has_observation and (
-                    event['descriptors']['role'] == "action"
-                    or event['descriptors']['role'] == "observation" and (not event["payload"] or not set(event["payload"]) <= _INNER_ENDINGS)
-                    or event['descriptors']['role'] == "lifecycle" and not any(
+                    event['tags']['role'] == "action"
+                    or event['tags']['role'] == "observation" and (not event["payload"] or not set(event["payload"]) <= _INNER_ENDINGS)
+                    or event['tags']['role'] == "lifecycle" and not any(
                         k in event["payload"] for k in (protocol.terminated, protocol.truncated)
                     )
                 )
@@ -173,7 +173,7 @@ def _step_packets(events, *, protocol=_DEFAULT_PROTOCOL, normalized=False):
             packet, has_observation = [], False
         headers = current
         packet.append(event)
-        has_observation |= event['descriptors']['role'] == "observation"
+        has_observation |= event['tags']['role'] == "observation"
     if packet:
         yield packet
 
@@ -186,7 +186,7 @@ def _read_step(packet, previous, *, protocol):
     for event in packet:
         if _headers(event) != headers:
             raise ValueError("All step sampling indices must match")
-        role, payload = event['descriptors']['role'], event["payload"]
+        role, payload = event['tags']['role'], event["payload"]
         if role == "lifecycle":
             _validate_lifecycle_payload(payload, protocol=protocol)
             if payload.get(protocol.episode_start, False) and (seen_observation or seen_action):
@@ -314,8 +314,8 @@ def _latest_environment_step(log, *, protocol=_DEFAULT_PROTOCOL):
             # supplying the request that explains its recorded action.
             first = packets[0]
             baseline = dict(_headers(first[0]), action_requested=any(
-                e['descriptors']['role'] == 'action' and e['payload'].get('action') is not None for e in first))
-            if any(e['descriptors']['role'] == 'lifecycle' and e['payload'].get(protocol.episode_start) for e in first):
+                e['tags']['role'] == 'action' and e['payload'].get('action') is not None for e in first))
+            if any(e['tags']['role'] == 'lifecycle' and e['payload'].get(protocol.episode_start) for e in first):
                 baseline = None
             else:
                 baseline.pop('step_index', None)
@@ -331,7 +331,7 @@ def _latest_environment_step(log, *, protocol=_DEFAULT_PROTOCOL):
             row = None
     if row is None:
         raise ValueError("The latest step is not an environment observation")
-    encoded = [(descriptors, payload) for _, descriptors, payload in log._records[-len(packet):]] if normalized else None
+    encoded = [(tags, payload) for _, tags, payload in log._records[-len(packet):]] if normalized else None
     return row, packet, encoded
 
 
