@@ -3,6 +3,8 @@
 Times include CPU scheduling, direct paged attention and device execution, after warmup.
 Environment/tokenizer time is excluded. Warmup samples are separate; new shapes
 can still compile later, so inspect raw samples before claiming steady state.
+Use --profile for separate prefill and decode profiles after timing, or
+--profile-trace DIR to also save Chrome traces for each workload.
 Example: PYTHONPATH=src .venv/bin/python bench/bench_continuous_decode.py --device cuda
 """
 from __future__ import annotations
@@ -19,6 +21,8 @@ from transformers.generation import ContinuousBatchingConfig
 
 from mouse_core.models import Backbone
 
+from bench_profile import add_profile_args, profile_call, wants_profile
+
 
 _WORKLOADS = (
     ('uniform', [512] * 4, [1] * 4),
@@ -34,6 +38,7 @@ def main():
     parser.add_argument('--max-batch-tokens', type=int, default=2048)
     parser.add_argument('--cache-capacity-tokens', type=int)
     parser.add_argument('--iterations', type=int, default=10)
+    add_profile_args(parser)
     args = parser.parse_args()
     if args.hidden % 8 or min(args.hidden, args.layers, args.max_batch_tokens, args.iterations) <= 0:
         parser.error('hidden must be positive and divisible by 8; layers, budget, iterations positive')
@@ -90,6 +95,11 @@ def main():
                                       cache_capacity_tokens=session.cache_capacity_tokens,
                                       session_allocated_bytes=session_bytes,
                                       context_lengths=lengths, query_lengths=step_lengths,
+                                      decode_calls=len(decode_samples),
+                                      active_decode_rows=sum(n > 0 for n in step_lengths),
+                                      decode_tokens=len(decode_samples) * sum(step_lengths),
+                                      decode_tokens_per_second=round(
+                                          1000 * len(decode_samples) * sum(step_lengths) / sum(decode_samples), 2),
                                       python=platform.python_version(), torch=torch.__version__,
                                       transformers=version('transformers'),
                                       gpu=torch.cuda.get_device_name() if args.device == 'cuda' else None,
@@ -97,6 +107,11 @@ def main():
                                       warmup_prefill_ms=warmup_prefill_ms, warmup_decode_ms=warmup_decode_ms,
                                       prefill_samples_ms=prefill_samples, decode_samples_ms=decode_samples,
                                       prefill_ms=round(prefill_ms, 3), decode_ms=round(decode_ms, 3))), flush=True)
+                if wants_profile(args):
+                    # Profiling prefill first resets the cache before the extra decode calls.
+                    for phase, fn in (("prefill", prefill), ("decode", decode)):
+                        profile_call(fn, label=f"{name}-{phase}", steps=1,
+                                     cuda=args.device == "cuda", trace_dir=args.profile_trace)
             finally:
                 session.close()
 

@@ -84,7 +84,7 @@ def test_same_model_generation_variable_lengths_recycling_and_repeated_calls(bac
     for _ in range(2):
         traces = generate(online, tokens, backend=backend)
         assert [t.generated_ids for t in traces] == [(2, 3, 0), (3, 0), (0,), (2, 3, 0)]
-        assert [t.head_token_id for t in traces] == tokens["head_mask"].nonzero(as_tuple=True)[0].tolist()
+        assert [t.head_token_id for t in traces] == tokens["head_token_ids"].tolist()
         assert online.backbone.training and online.embedding.training and online.reasoner.token_head.training
         assert all(p.grad is None for p in online.parameters())
 
@@ -111,8 +111,8 @@ def test_cache_rows_are_released_on_failed_generation(monkeypatch):
 def test_final_token_representation_and_token_scores_match_manual_shared_forward():
     online = model()
     tokens = pack_prefixes([[2, 4], [3]])
-    traces = [ReasoningTrace(int(tokens["head_mask"].nonzero(as_tuple=True)[0][0]), (5, 6, 0), 0),
-              ReasoningTrace(int(tokens["head_mask"].nonzero(as_tuple=True)[0][1]), (0,), 0)]
+    traces = [ReasoningTrace(int(tokens["head_token_ids"][0]), (5, 6, 0), 0),
+              ReasoningTrace(int(tokens["head_token_ids"][1]), (0,), 0)]
     out = online.reasoner(tokens, traces, embedding=online.embedding, backbone=online.backbone,
                           tokenizer_name="text", temperature=0.8, score_tokens=True)
     expected_log_probs = []
@@ -141,7 +141,7 @@ def test_baseline_and_early_readout_cannot_see_samples_future_events_or_other_se
                         numeric_mask=np.zeros(6, dtype=bool), sequence_ids=np.array([0, 0, 0, 0, 1, 1]),
                         head_positions=np.array([1, 3, 5]),  num_sequences=2,
                         tokenizer_names=("text",))
-    tokens["step_readout_mask"] = tokens["head_mask"].clone()
+    tokens["step_readout_ids"] = tokens["head_token_ids"].clone()
     traces = [ReasoningTrace(i, (8, 0), 0) for i in [1, 3, 5]]
     kwargs = dict(embedding=online.embedding, backbone=online.backbone, tokenizer_name="text", temperature=1., score_tokens=False)
     before = online.reasoner(tokens, traces, **kwargs)
@@ -284,7 +284,7 @@ def test_frozenlake_loader_preserves_complete_episodes_and_readout_alignment():
     assert (~torch.isnan(data["action"])).tolist() == [False, True] * 3
     assert data["truncated"].tolist() == [False, True] * 3
     # Three isolated episodes: each initial readout precedes its terminal tokens.
-    heads = tokens["head_mask"].nonzero(as_tuple=True)[0]
+    heads = tokens["head_token_ids"]
     assert tokens["sequence_ids"][heads].tolist() == [0, 1, 2]
     for head, group in zip(heads.tolist(), range(3)):
         start = int((tokens["sequence_ids"] == group).nonzero()[0])
@@ -309,7 +309,7 @@ def test_numeric_and_position_features_are_retained_and_trainable():
         numeric_mask=np.array([True, False]), numeric_field_ids=np.array([0, -1]),
         numeric_field_names=("reward",), position_values=np.array([0., 0.5]),
         position_mask=np.array([False, True]), sequence_ids=np.array([0, 0]),
-        head_positions=np.array([1]),  num_sequences=1, tokenizer_names=("text",))
+        head_positions=np.array([1]), step_readout_ids=[1], num_sequences=1, tokenizer_names=("text",))
     traces = [ReasoningTrace(1, (4, 0), 0)]
     q, _, _ = online(tokens, traces, temperature=1., score_tokens=False)
     q.square().sum().backward()

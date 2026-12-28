@@ -1,9 +1,12 @@
 """Finite shuffled passes over whole samples, with a token or sample budget."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-import numpy as np
+from random import SystemRandom
+
 import torch
-from mouse_core.data.dataloader import _checked_sample, _event_sample_ranges, _segment_token_count, _tokenize_event_window
+from mouse_core.data.dataloader import (
+    _checked_sample, _event_sample_ranges, _segment_token_count, _tokenize_event_window, batch_rng,
+)
 from mouse_core.data.sample_index import sample_index
 from mouse_core.data.token_batch import pack_token_batch
 
@@ -69,14 +72,17 @@ class EpochDataLoader:
             raise ValueError("A complete sample exceeds token_budget; increase the budget")
         self.batches = []
         self.epoch_ends = []
-        rng = np.random.default_rng(seed)
-        for _ in range(epochs):
+        if seed is None:
+            seed = SystemRandom().getrandbits(128)
+        for epoch in range(epochs):
+            indices = list(range(len(self.samples)))
+            batch_rng(seed, epoch, namespace="epoch").shuffle(indices)
             batch, used = [], 0
-            for index in rng.permutation(len(self.samples)):
+            for index in indices:
                 if batch and used + costs[index] > budget:
                     self.batches.append(batch)
                     batch, used = [], 0
-                batch.append(int(index))
+                batch.append(index)
                 used += costs[index]
             if batch:
                 self.batches.append(batch)

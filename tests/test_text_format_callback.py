@@ -169,7 +169,7 @@ def test_random_text_callback_runs_in_four_loader_processes():
         lengths = []
         for _ in range(2):
             inputs, data = loader.next_batch()
-            ends = inputs["head_mask"].nonzero(as_tuple=True)[0].tolist()
+            ends = inputs["head_token_ids"].tolist()
             starts = [0] + [end + 1 for end in ends[:-1]]
             lengths.extend(end - start for start, end in zip(starts, ends))
             assert data["step_ids"].tolist() == list(range(16))

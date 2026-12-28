@@ -42,41 +42,33 @@ class DecodeCache:
 
 
 def prepare_decode(
-    *, embeds: torch.Tensor, tokens: TensorDict, sequence_ids: torch.Tensor,
-    head_mask: torch.Tensor,
+    *, embeds: torch.Tensor, tokens: TensorDict,
 ) -> tuple[torch.Tensor, list[int], torch.Tensor, torch.Tensor]:
-    """Prepare left-padded embeddings and head-token IDs for cached decoding.
+    """Right-align packed tokens and readouts, including idle decode streams.
 
-    Returns embeddings, token lengths, head-token IDs, and a valid-head mask.
-    Every marked token contributes a readout. Both tokens and readouts occupy
-    trailing columns; empty rows have zero lengths and no valid heads.
-    Cache creation and backbone execution remain in the agent's forward.
+    Plan the layout on the input device (normally CPU). Only the destinations,
+    gather indices and validity mask are needed alongside the embeddings.
     """
-    if tokens["num_sequences"] > 0 and tokens["token_ids"].shape[0] == 0:
+    count = tokens["num_sequences"]
+    streams = tokens["sequence_ids"]
+    heads = tokens["head_token_ids"]
+    if not streams.numel():
         raise ValueError("cached decode requires at least one non-empty row in batch.")
+    if (streams.numel() != len(embeds) or streams[0] < 0 or streams[-1] >= count
+            or (streams[1:] < streams[:-1]).any()):
+        raise ValueError("Cached decoding requires ordered stream IDs matching the embeddings")
+    lengths = torch.bincount(streams, minlength=count)
+    head_counts = torch.bincount(streams[heads], minlength=count)
+    width, max_heads = int(lengths.max()), int(head_counts.max())
+    # Each stream's exclusive end maps to the column just past the padded row.
+    columns = torch.arange(len(streams), device=streams.device) + width - lengths.cumsum(0)[streams]
+    destinations = streams * width + columns
+    padded = embeds.new_zeros(count * width, embeds.shape[-1])
+    padded[destinations.to(embeds.device, non_blocking=True)] = embeds
 
-    head_token_ids = head_mask.nonzero(as_tuple=True)[0]
-    head_counts = torch.bincount(sequence_ids[head_token_ids], minlength=tokens["num_sequences"]).tolist()
-    token_lengths = torch.bincount(sequence_ids, minlength=tokens["num_sequences"]).tolist()
-    max_heads = max(head_counts, default=0)
-    max_tokens = max(token_lengths, default=0)
-
-    padded_embeds = embeds.new_zeros(tokens["num_sequences"], max_tokens, embeds.shape[-1])
-    padded_head_token_ids = head_token_ids.new_zeros(tokens["num_sequences"], max_heads)
-    token_offset = 0
-    head_offset = 0
-    for row, (token_count, head_count) in enumerate(zip(token_lengths, head_counts, strict=True)):
-        if token_count:
-            padding = max_tokens - token_count
-            padded_embeds[row, padding:] = embeds[token_offset:token_offset + token_count]
-            padded_head_token_ids[row].fill_(padding)
-            if head_count:
-                row_head_token_ids = head_token_ids[head_offset:head_offset + head_count]
-                padded_head_token_ids[row, max_heads - head_count:] = row_head_token_ids - token_offset + padding
-        token_offset += token_count
-        head_offset += head_count
-
-    head_counts_tensor = head_token_ids.new_tensor(head_counts)
-    head_slots = torch.arange(max_heads, device=embeds.device)
-    head_valid_mask = head_slots.unsqueeze(0) >= (max_heads - head_counts_tensor).unsqueeze(1)
-    return padded_embeds, token_lengths, padded_head_token_ids, head_valid_mask
+    valid = torch.arange(max_heads, device=streams.device) >= max_heads - head_counts[:, None]
+    indices = (width - lengths[:, None]).expand(count, max_heads).clone()
+    indices[lengths == 0] = 0
+    indices[valid] = columns[heads]
+    return (padded.view(count, width, -1), lengths.tolist(),
+            indices.to(embeds.device, non_blocking=True), valid.to(embeds.device, non_blocking=True))

@@ -413,6 +413,39 @@ def test_unpadded_invalid_batch_is_rejected_before_any_submission():
         cache.close()
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+@torch.no_grad()
+def test_capture_allows_independent_worker_copy(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import mouse_core.models.backbone.continuous_decode as decode
+
+    monkeypatch.setattr(decode, "_GRAPH_REUSE_THRESHOLD", 2)
+    model = backbone(device="cuda")
+    cache = model.decode_session(1, max_batch_tokens=32, cache_capacity_tokens=PAGE_SIZE)
+    inputs = torch.randn(3, 32, device="cuda")
+    independent = torch.ones(1, device="cuda")
+    original = cache._inputs
+    copies = []
+
+    def copy_during_capture(*args):
+        if not copies and torch.cuda.is_current_stream_capturing():
+            copies.append(worker.submit(independent.cpu).result(timeout=10))
+        return original(*args)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(independent.cpu).result(timeout=10)
+            cache._inputs = copy_during_capture
+            for i in range(3):
+                output = cache.forward_chunks({0: inputs[i:i + 1]})[0]
+                torch.testing.assert_close(output, reference(model, inputs[:i + 1])[-1:],
+                                           atol=4e-5, rtol=4e-5)
+            assert len(copies) == 1 and copies[0].item() == 1
+            assert len(cache._graphs) == 1
+    finally:
+        cache.close()
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA required')
 @torch.no_grad()
 def test_capture_stream_reuses_library_warmup_and_preserves_cache(monkeypatch):

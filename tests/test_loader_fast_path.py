@@ -56,7 +56,7 @@ def test_event_budget_shortcut_preserves_sampling_and_generations(budget):
             event_groups = event_data["sequence_ids"]
             token_batch, token_data = tokens.next_batch()
             token_groups = token_data["sequence_ids"]
-            for field in ("token_ids", "sequence_ids", "head_mask", "numeric_values", "numeric_mask"):
+            for field in ("token_ids", "sequence_ids", "head_token_ids", "numeric_values", "numeric_mask"):
                 np.testing.assert_array_equal(event_batch[field], token_batch[field])
             assert torch.equal(event_groups, token_groups)
             assert torch.equal(event_data["source_offset"], token_data["source_offset"])

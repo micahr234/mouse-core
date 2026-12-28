@@ -95,8 +95,8 @@ def test_fixed_budget_sequence_replay_matches_generation():
     parts = components(latent_residual_enabled=True, adaptive_depth=False, latent_feedback_scope='sequence', cap=3)
     embedding, backbone, reasoner, _ = parts
     tokens = batch(((2, 9, 3, 9), (4, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     direct = generate(parts, tokens)
     prepared = reasoner.prepare_replay(tokens, lengths=torch.full((3,), 3, dtype=torch.long),
         embedding=embedding, backbone=backbone, backend='uncached', max_active_requests=2)

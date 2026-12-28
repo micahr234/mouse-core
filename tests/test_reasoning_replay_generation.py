@@ -11,8 +11,8 @@ from tests.test_residual_reasoning import batch
 
 def source():
     tokens = batch(((2, 9, 3, 9, 4, 9, 5, 9, 6, 9, 7, 9, 8), (4, 9, 5, 9), (6, 7)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     return tokens
 
 

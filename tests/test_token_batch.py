@@ -50,7 +50,7 @@ def test_tokenizer_pack_rows_packs_ragged_rows() -> None:
         batch_size=3)
     assert inputs['token_ids'].tolist() == manual['token_ids'].tolist()
     assert inputs['sequence_ids'].tolist() == manual['sequence_ids'].tolist()
-    assert inputs["head_mask"].nonzero(as_tuple=True)[0].tolist() == manual["head_mask"].nonzero(as_tuple=True)[0].tolist()
+    assert inputs["head_token_ids"].tolist() == manual["head_token_ids"].tolist()
 
 
 def test_tokenizer_pack_rows_all_empty_keeps_batch_slots() -> None:
@@ -268,10 +268,10 @@ def test_tensor_inputs_and_objectives_have_independent_batch_dimensions():
     assert inputs.batch_size == torch.Size([])
     assert objective.batch_size == torch.Size([])
     assert inputs["num_sequences"] == 3
-    assert "head_token_ids" not in inputs
+    assert "head_mask" not in inputs and "step_readout_mask" not in inputs
     assert "step_ids" not in inputs
     assert inputs["sequence_ids"].shape == inputs["token_ids"].shape
-    assert inputs["head_mask"].dtype == torch.bool
+    assert inputs["head_token_ids"].dtype == torch.int64
     assert objective["step_ids"].tolist() == [0, 1]
     assert objective["sequence_ids"].tolist() == [0, 1]
     assert inputs.to("cpu") is inputs
@@ -284,9 +284,9 @@ def test_tensor_inputs_and_objectives_have_independent_batch_dimensions():
     assert embedding.weight.grad is not None
 
 
-def test_tensor_batch_construction_does_not_validate_indices():
+def test_tensor_batch_producer_owns_sequence_ids():
     from mouse_core.data import make_token_batch
     inputs = make_token_batch(token_ids=[1], numeric_values=[0.0], numeric_mask=[False],
-                             sequence_ids=[7], head_mask=[True], num_sequences=1)
+                             sequence_ids=[7], head_token_ids=[0], num_sequences=1)
     assert inputs["sequence_ids"].tolist() == [7]
-    assert inputs["head_mask"].tolist() == [True]
+    assert inputs["head_token_ids"].tolist() == [0]

@@ -83,23 +83,6 @@ class AutoregressiveReasoner(nn.Module):
         return tuple(values)
 
     @staticmethod
-    def _embeds(tokens: TensorDict, embedding: MultiEmbedding) -> torch.Tensor:
-        tensors = tokens.to(next(embedding.parameters()).device)
-        embeds = embedding(
-            tensors["token_ids"], tokenizer_ids=tensors["tokenizer_ids"],
-            tokenizer_names=tokens['tokenizer_names'],
-            numeric_values=tensors["numeric_values"], numeric_mask=tensors["numeric_mask"],
-            numeric_field_ids=tensors["numeric_field_ids"], numeric_field_names=tokens['numeric_field_names'],
-            position_values=tensors["position_values"], position_mask=tensors["position_mask"],
-            embedding_token_ids=tensors.get("embedding_token_ids"),
-            embedding_tokenizer_ids=tensors.get("embedding_tokenizer_ids"),
-            embedding_numeric_values=tensors.get("embedding_numeric_values"),
-            embedding_numeric_ids=tensors.get("embedding_numeric_ids"),
-            embedding_scales=tensors.get("embedding_scales"),
-        )
-        return embeds
-
-    @staticmethod
     def _embed_generated(ids: Sequence[int], embedding: MultiEmbedding, tokenizer_name: str) -> torch.Tensor:
         index = embedding.tokenizer_names.index(tokenizer_name)
         token_ids = torch.tensor(ids, dtype=torch.long, device=next(embedding.parameters()).device)
@@ -137,7 +120,7 @@ class AutoregressiveReasoner(nn.Module):
         if not len(decision_positions(tokens)) and cache is None:
             return []
         with _evaluating(embedding, backbone, self.token_head):
-            embeds = self._embeds(tokens, embedding)
+            embeds = embedding.embed_packed(tokens)
             segments = [segment for segment in head_output_segments(tokens)
                         if segment.head_token_ids or segment.context_slices[0].start != segment.context_slices[0].stop]
             heads = decision_positions(tokens).tolist()
@@ -208,7 +191,7 @@ class AutoregressiveReasoner(nn.Module):
         if not 0 < temperature < float("inf"):
             raise ValueError("temperature must be finite and positive")
         with _evaluating(embedding, backbone, self.token_head):
-            embeds = self._embeds(tokens, embedding)
+            embeds = embedding.embed_packed(tokens)
             by_head = {trace.head_token_id: trace for trace in traces}
             rows, value_positions, final_positions, generated_positions = [], [], [], []
             offset = 0

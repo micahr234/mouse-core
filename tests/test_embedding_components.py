@@ -39,7 +39,7 @@ def test_broadcast_shared_lookup_gradients_and_numeric_encoder():
     tok = tokenizer()
     tokens, _ = tok.pack_rows(rows=[[event(), event(1)]])
     assert len(tokens['token_ids']) == 4
-    assert tokens['head_mask'].tolist() == [False, True, False, True]
+    assert tokens['head_token_ids'].tolist() == [1, 3]
     assert tokens['embedding_token_ids'].tolist() == [[0,-1],[0,-1],[1,-1],[1,-1]]
     assert tokens['embedding_numeric_values'][:,1].tolist() == [-.5] * 4
     embedding = MultiEmbedding(embeddings={name: Embedding(vocab_size=len(backend), hidden_dim=8)
@@ -293,3 +293,55 @@ def test_numeric_input_without_identity_has_no_categorical_embedding(multi):
     invalid = arguments(tokens) | {'numeric_mask': torch.tensor([False])}
     with pytest.raises(ValueError, match='requires a numeric input'):
         model(**invalid)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="CUDA required"))])
+@pytest.mark.parametrize("encoding", ["linear", "fourier"])
+@pytest.mark.parametrize("vocabulary", [4, 512])
+def test_packed_routing_matches_literal_values_and_gradients(device, encoding, vocabulary):
+    from mouse_core.data import make_token_batch
+
+    # Text and tags reuse local IDs. Field zero also appears as an addition.
+    model = MultiEmbedding(
+        embeddings={name: Embedding(vocab_size=size, hidden_dim=8)
+                    for name, size in (("tags", 3), ("text", vocabulary), ("unused", 2))},
+        numeric_field_names=("distance", "time"), numeric_encoding=encoding,
+        position_encoding="linear",
+    ).to(device)
+    tokens = make_token_batch(
+        token_ids=[1, -1, 2, 1], tokenizer_ids=[1, 0, 0, 1], tokenizer_names=model.tokenizer_names,
+        numeric_values=[0., .25, -.5, 0.], numeric_mask=[False, True, True, False],
+        numeric_field_ids=[-1, 0, 1, -1], numeric_field_names=model.features.numeric_field_names,
+        position_values=[0., 0., 0., .75], position_mask=[False, False, False, True],
+        embedding_token_ids=[[1, -1], [-1, 2], [-1, -1], [1, -1]],
+        embedding_tokenizer_ids=[[0, -1], [-1, 1], [-1, -1], [0, -1]],
+        embedding_numeric_ids=[[-1, 1], [1, -1], [0, 1], [-1, 1]],
+        embedding_numeric_values=[[0., .5], [.125, 0.], [.25, .5], [0., .5]],
+        embedding_scales=[[.25, 1.], [2., 1.], [.5, 0.], [1., 1.]],
+        sequence_ids=[0, 0, 1, 1], head_token_ids=[1, 3], num_sequences=2,
+    )
+    tags = model.embeddings["tags"].embed_tokens.weight
+    text = model.embeddings["text"].embed_tokens.weight
+    distance, time = model.features.numeric
+    assert model.features.position is not None
+
+    def scalar(value: float) -> torch.Tensor:
+        return torch.tensor([value], dtype=torch.float64, device=device)
+
+    expected = torch.stack([
+        text[1] + .25 * tags[1] + time(scalar(.5))[0],
+        text[2] + distance(scalar(.25))[0] + 2 * time(scalar(.125))[0],
+        tags[2] + time(scalar(-.5))[0] + .5 * distance(scalar(.25))[0],
+        text[1] + tags[1] + time(scalar(.5))[0] + model.features.position(scalar(.75))[0],
+    ])
+    actual = model.embed_packed(tokens)
+    torch.testing.assert_close(actual, expected)
+    upstream = torch.randn_like(actual)
+    params = tuple(model.parameters())
+    torch.testing.assert_close(torch.autograd.grad(actual, params, upstream, allow_unused=True),
+                               torch.autograd.grad(expected, params, upstream, allow_unused=True))
+    assert tokens["token_ids"].device.type == "cpu"
+    tokens["embedding_token_ids"][0, 0] = len(tags)
+    with pytest.raises(ValueError, match="outside its tokenizer"):
+        model.embed_packed(tokens)

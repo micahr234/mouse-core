@@ -37,7 +37,7 @@ def test_pack_readouts_around_zero_token_steps():
     sequence_ids = fields["sequence_ids"]
     expected_ids = [10, 11, 12, 20, 21, 30]
     assert batch['sequence_ids'].tolist() == [0, 0, 0, 2, 2, 4]
-    assert batch["head_mask"].nonzero(as_tuple=True)[0].tolist() == [0, 2, 5]
+    assert batch["head_token_ids"].tolist() == [0, 2, 5]
     assert batch['token_ids'].tolist() == expected_ids
     np.testing.assert_allclose(batch['numeric_values'], np.asarray(expected_ids) / 10)
     np.testing.assert_array_equal(batch['numeric_mask'], np.asarray(expected_ids) % 2 == 0)
@@ -60,7 +60,7 @@ def test_pack_all_zero_token_steps_preserves_steps_and_empty_readouts():
         sequence_ids=[0, 2, 2], batch_size=4,
     )
     sequence_ids = fields["sequence_ids"]
-    assert batch["token_ids"].shape[0] == batch["head_mask"].nonzero(as_tuple=True)[0].shape[0] == 0
+    assert batch["token_ids"].shape[0] == batch["head_token_ids"].shape[0] == 0
     assert fields["sequence_ids"].shape[0] == 3
     assert torch.bincount(fields["sequence_ids"], minlength=batch["num_sequences"]).tolist() == [1, 0, 2, 0]
     assert sequence_ids.tolist() == [0, 2, 2]
@@ -81,3 +81,25 @@ def test_uniform_objective_columns_keep_shapes_and_promote_across_steps(shape):
     assert fields["target"].dtype == torch.float32
     torch.testing.assert_close(fields["target"][0], torch.full(shape, 2.0))
     torch.testing.assert_close(fields["target"][1], torch.full(shape, 0.75))
+
+
+def test_concatenation_rebases_readouts_independently_of_steps_and_sequences():
+    from mouse_core.data import concatenate_token_batches
+
+    first = pack_token_batch(steps=[_step([1, 3, 5], [0, 2]), _step([7])], batch_size=3)
+    second = pack_token_batch(steps=[_step([]), _step([9, 11], [1])])
+    inputs, labels = concatenate_token_batches([first, second])
+    assert inputs["head_token_ids"].tolist() == [0, 2, 5]
+    assert inputs["step_readout_ids"].tolist() == [2, 5]
+    assert labels["step_ids"].tolist() == [0, 0, 3]
+    assert second[0]["head_token_ids"].tolist() == [1]
+    assert second[0]["step_readout_ids"].tolist() == [1]
+
+
+@pytest.mark.parametrize("positions", [[False, True], [0.5], [-1], [1, 0], [1, 1], [2], [[0]]])
+def test_readout_indices_must_be_ordered_unique_and_in_bounds(positions):
+    from mouse_core.data import make_token_batch
+
+    with pytest.raises(ValueError, match="Readout positions"):
+        make_token_batch(token_ids=[1, 2], numeric_values=[0., 0.], numeric_mask=[False, False],
+                         sequence_ids=[0, 0], head_token_ids=positions, num_sequences=1)

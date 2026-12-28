@@ -65,7 +65,7 @@ def store():
 
 def assert_count(batch, count):
     inputs, labels = batch
-    heads = inputs["head_mask"].nonzero(as_tuple=True)[0].tolist()
+    heads = inputs["head_token_ids"].tolist()
     assert heads
     starts = [0] + [head + 1 for head in heads[:-1]]
     assert [end - start for start, end in zip(starts, heads)] == [count] * len(heads)
@@ -202,6 +202,22 @@ def test_loader_schedules_context_in_parent_once_per_batch_and_counts_actual_tok
             )  # Future jobs have already been assigned their contexts.
         else:
             assert len(calls) == 6
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+def test_start_batch_skips_earlier_contexts(workers):
+    scheduled = []
+
+    def schedule(index):
+        scheduled.append(index)
+        return {"count": index}
+
+    with DataLoader(stores=store(), sample_budget=1, sample_field="episode_index",
+                    transform=make_tokenizer().encode, context_for_batch=schedule,
+                    num_workers=workers, prefetch=2, seed=8, start_batch=5) as loader:
+        assert_count(loader.next_batch(), 5)
+        assert_count(loader.next_batch(), 6)
+        assert scheduled == list(range(5, 5 + len(scheduled)))
 
 
 def test_worker_count_does_not_change_scheduled_batches():

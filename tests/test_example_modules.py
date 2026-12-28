@@ -156,7 +156,7 @@ def test_encoders_and_heads_have_separate_gradients_and_cached_readouts(path):
     finally:
         hook.remove()
     assert set(out) == {"z", "cache"}
-    torch.testing.assert_close(out["z"], features[-1][tokens["head_mask"].nonzero(as_tuple=True)[0]])
+    torch.testing.assert_close(out["z"], features[-1][tokens["head_token_ids"]])
     heads = _heads(ns)
     torch.stack([head(out["z"]).square().mean() for head in heads]).sum().backward()
     for module in (encoder.embedding, encoder.backbone, *heads):
@@ -450,11 +450,11 @@ def test_grpo_behavior_probability_uses_the_complete_training_prefix():
     seen = []
 
     def encoder(tokens, **kwargs):
-        seen.append(int(torch.bincount(tokens["sequence_ids"][tokens["head_mask"]], minlength=tokens["num_sequences"]).max()) if tokens["num_sequences"] else 0)
+        seen.append(int(torch.bincount(tokens["sequence_ids"][tokens["head_token_ids"]], minlength=tokens["num_sequences"]).max()) if tokens["num_sequences"] else 0)
         # Make the logits depend on the first observation, so dropping an old
         # prefix would silently change the action distribution.
         first = float(tokens['token_ids'][0])
-        return {'z': torch.tensor([[first, 0., -first]]).expand(tokens["head_mask"].nonzero(as_tuple=True)[0].shape[0], -1)}
+        return {'z': torch.tensor([[first, 0., -first]]).expand(tokens["head_token_ids"].shape[0], -1)}
 
     ns.update(tokenizer=tokenizer, encoder=encoder, policy_head=lambda z: z,
               sample_discrete_action=sample_discrete_action)

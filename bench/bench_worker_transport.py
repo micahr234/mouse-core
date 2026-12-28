@@ -7,8 +7,6 @@ API; they used the prototype transport described by their recorded settings.
 from __future__ import annotations
 
 import argparse
-from dataclasses import fields
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,9 +14,8 @@ import statistics
 import sys
 import time
 
-import numpy as np
 import torch
-from datasets import load_from_disk
+from datasets import Dataset
 
 from bench_dataloader import _stores, _train_transform
 from mouse_core.data import DataLoader, Datastore
@@ -27,29 +24,22 @@ from mouse_core.data import DataLoader, Datastore
 class DiskStore(Datastore):
     def __init__(self, path):
         super().__init__(name=str(path))
-        self.dataset = load_from_disk(str(path))
+        self.dataset = Dataset.load_from_disk(str(path))
 
     def to_dataset(self):
         return self.dataset
 
 
-def fingerprint(batch):
-    inputs, data = batch
-    digest = hashlib.sha256()
-    for field in fields(inputs):
-        value = getattr(inputs, field.name)
-        digest.update(field.name.encode())
-        digest.update(value.tobytes() if isinstance(value, np.ndarray) else repr(value).encode())
-    for name, value in sorted(data.items()):
-        digest.update(name.encode())
-        digest.update(value.numpy().tobytes())
-    return digest.hexdigest()
+def batch_values(batch):
+    """Expose tensor values and metadata for exact comparisons across worker counts."""
+    return tuple(part.to_dict() for part in batch)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--tokenizer", default="Qwen/Qwen3-0.6B", help="cached tokenizer name or local directory")
     parser.add_argument("--workers", type=int, nargs="+", default=[0, 4])
     parser.add_argument("--token-budgets", type=int, nargs="+", default=[10000, 52000])
     parser.add_argument("--iters", type=int, default=16)
@@ -64,23 +54,32 @@ def main():
     if not (args.data_dir / "store0").exists():
         for i, store in enumerate(_stores(n_stores=2, steps=2560)):
             store.to_dataset().save_to_disk(str(args.data_dir / f"store{i}"))
-    stores = [DiskStore(args.data_dir / f"store{i}") for i in range(2)]
-    transform = _train_transform(local_files_only=True)
+    stores: list[Datastore] = [DiskStore(args.data_dir / f"store{i}") for i in range(2)]
+    transform = _train_transform(tokenizer_source=args.tokenizer, local_files_only=True)
     results = {"python": sys.version, "torch": torch.__version__, "results": []}
     for budget in args.token_budgets:
-        options = dict(stores=stores, transform=transform, token_budget=budget,
-                       sample_field="episode_index", prefetch=4, seed=0)
-        with DataLoader(**options, num_workers=0) as reference:
-            expected = [fingerprint(reference.next_batch()) for _ in range(4)]
+        def make_loader(num_workers):
+            return DataLoader(stores=stores, transform=transform, token_budget=budget,
+                              sample_field="episode_index", prefetch=4, seed=0, num_workers=num_workers)
+
+        with make_loader(0) as reference:
+            expected = [batch_values(reference.next_batch()) for _ in range(4)]
         for repeat in range(args.repeats):
             for workers in args.workers:
                 started = time.perf_counter()
-                with DataLoader(**options, num_workers=workers) as loader:
-                    for index in range(4):
-                        batch = loader.next_batch()
-                        if index == 0:
-                            first_ms = (time.perf_counter() - started) * 1000
-                        assert fingerprint(batch) == expected[index]
+                with make_loader(workers) as loader:
+                    batch = loader.next_batch()
+                    first_ms = (time.perf_counter() - started) * 1000
+                    for index, target in enumerate(expected):
+                        if index:
+                            batch = loader.next_batch()
+                        for actual, expected_part in zip(batch_values(batch), target, strict=True):
+                            assert actual.keys() == expected_part.keys()
+                            for key, value in actual.items():
+                                if isinstance(value, torch.Tensor):
+                                    torch.testing.assert_close(value, expected_part[key], rtol=0, atol=0, equal_nan=True)
+                                else:
+                                    assert value == expected_part[key]
                     started, tokens = time.perf_counter(), 0
                     waits = []
                     for _ in range(args.iters):

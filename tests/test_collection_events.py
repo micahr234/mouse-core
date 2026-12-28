@@ -96,7 +96,7 @@ def _collect_outputs(filename, outputs, *, oracle_values=True, inference_chunks=
     env = Env()
     cache = SimpleNamespace(close=lambda: None, reset_rows=lambda **kw: None)
     def encoder(batch, **kwargs):
-        counts = np.bincount(batch["sequence_ids"][batch["head_mask"]], minlength=batch["num_sequences"])
+        counts = np.bincount(batch["sequence_ids"][batch["head_token_ids"]], minlength=batch["num_sequences"])
         return {'z': torch.tensor([0., 0., 1., 0.]).expand(batch["num_sequences"], int(counts.max()), 4),
                 'cache': cache}
 
@@ -435,7 +435,7 @@ def test_rewards_preserve_replay_tokens_labels_and_dqn_updates(filename):
 
     objective = DqnObjective(reward=None, value=None, gate=None, temperature=0.,
         discount=boundary_discount(gamma_step=.9, gamma_terminated=0., gamma_truncated=0.))
-    predictions = torch.arange(inputs["head_mask"].nonzero(as_tuple=True)[0].shape[0] * 4, dtype=torch.float32).reshape(inputs["head_mask"].nonzero(as_tuple=True)[0].shape[0], 4).requires_grad_()
+    predictions = torch.arange(inputs["head_token_ids"].shape[0] * 4, dtype=torch.float32).reshape(inputs["head_token_ids"].shape[0], 4).requires_grad_()
     backup = predictions.detach() / 3
     losses, _ = objective(objective_data=labels, sequence_ids=groups, step_ids=labels["step_ids"],  predictions=predictions,
         backup_value_predictions=backup, backup_action_predictions=backup)

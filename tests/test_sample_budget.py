@@ -68,7 +68,7 @@ def test_sample_budget_invariant_to_token_length_and_refresh(workers):
                 torch.testing.assert_close(actual[field], expected[field])
             width = [1, 9, 2][batch % 3]
             assert right['token_ids'].numel() == left['token_ids'].numel() * width
-            assert right['head_mask'].sum() == left['head_mask'].sum()
+            assert right['head_token_ids'].numel() == left['head_token_ids'].numel()
         assert 'sample_budget=4' in repr(expanded)
 
 

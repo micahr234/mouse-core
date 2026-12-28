@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import threading
+from random import Random
 from typing import Any
 
 import numpy as np
@@ -17,13 +18,13 @@ def _rng_for_key(
     seed_field: str,
     key: object,
     generation: int = 0,
-) -> np.random.Generator:
+) -> Random:
     base = 0 if seed is None else int(seed)
-    return np.random.default_rng(
-        np.random.SeedSequence(
-            [base, generation, _stable_hash(seed_field, key)]
-        )
-    )
+    return Random(f"augment:{base}:{generation}:{_stable_hash(seed_field, key)}")
+
+
+def _permutation(rng: Random, size: int) -> np.ndarray:
+    return np.asarray(rng.sample(range(size), k=size))
 
 
 def test_disabled_augmenter_returns_input_step() -> None:
@@ -91,7 +92,7 @@ def test_mask_probabilities_apply_to_configured_fields() -> None:
 
 def test_shared_action_permutation_also_permutates_action_value_targets() -> None:
     step = {"action": 0, "prev_action": 1, "q_star": [10.0, 20.0, 30.0], "episode_index": 0}
-    expected_perm = _rng_for_key(seed=0, seed_field="episode_index", key=0).permutation(3)
+    expected_perm = _permutation(_rng_for_key(seed=0, seed_field="episode_index", key=0), 3)
     expected_inverse = np.empty_like(expected_perm)
     expected_inverse[expected_perm] = np.arange(len(expected_perm))
     augment = Augmenter(
@@ -115,7 +116,7 @@ def test_shared_action_permutation_also_permutates_action_value_targets() -> Non
 
 
 def test_input_vector_field_is_skipped_when_absent() -> None:
-    expected_perm = _rng_for_key(seed=0, seed_field="episode_index", key=0).permutation(3)
+    expected_perm = _permutation(_rng_for_key(seed=0, seed_field="episode_index", key=0), 3)
     augment = Augmenter(
         seed=0,
         seed_field="episode_index",
@@ -136,7 +137,7 @@ def test_input_vector_field_is_skipped_when_absent() -> None:
 
 
 def test_mask_does_not_zero_vector_field() -> None:
-    expected_perm = _rng_for_key(seed=0, seed_field="episode_index", key=0).permutation(3)
+    expected_perm = _permutation(_rng_for_key(seed=0, seed_field="episode_index", key=0), 3)
     expected_inverse = np.empty_like(expected_perm)
     expected_inverse[expected_perm] = np.arange(len(expected_perm))
     augment = Augmenter(
@@ -160,7 +161,7 @@ def test_mask_does_not_zero_vector_field() -> None:
 
 
 def test_vector_rename_writes_output_keeps_input() -> None:
-    expected_perm = _rng_for_key(seed=0, seed_field="episode_index", key=0).permutation(3)
+    expected_perm = _permutation(_rng_for_key(seed=0, seed_field="episode_index", key=0), 3)
     expected_inverse = np.empty_like(expected_perm)
     expected_inverse[expected_perm] = np.arange(len(expected_perm))
     q = [10.0, 20.0, 30.0]
@@ -245,7 +246,7 @@ def test_reseed_generation_pins_thread_without_advancing_counter() -> None:
     assert augment._generation == 0
     out = augment({"action": 0, "episode_index": 3})
     assert out["action"] == int(
-        _rng_for_key(seed=0, seed_field="episode_index", key=3, generation=7).permutation(10)[0]
+        _permutation(_rng_for_key(seed=0, seed_field="episode_index", key=3, generation=7), 10)[0]
     )
     # Another thread on a different generation neither sees nor disturbs this pin.
     seen: dict[str, int] = {}
@@ -260,7 +261,7 @@ def test_reseed_generation_pins_thread_without_advancing_counter() -> None:
     t.join()
     assert seen["gen"] == 8
     assert seen["action"] == int(
-        _rng_for_key(seed=0, seed_field="episode_index", key=3, generation=8).permutation(10)[0]
+        _permutation(_rng_for_key(seed=0, seed_field="episode_index", key=3, generation=8), 10)[0]
     )
     assert augment._generation_for_call() == 7
     assert augment({"action": 0, "episode_index": 3})["action"] == out["action"]
@@ -305,12 +306,12 @@ def test_reseed_changes_draws_for_same_key() -> None:
     )
     before = augment({"action": 0, "episode_index": 7})
     assert before["action"] == int(
-        _rng_for_key(seed=0, seed_field="episode_index", key=7, generation=0).permutation(10)[0]
+        _permutation(_rng_for_key(seed=0, seed_field="episode_index", key=7, generation=0), 10)[0]
     )
     augment.reseed()
     after = augment({"action": 0, "episode_index": 7})
     assert after["action"] == int(
-        _rng_for_key(seed=0, seed_field="episode_index", key=7, generation=1).permutation(10)[0]
+        _permutation(_rng_for_key(seed=0, seed_field="episode_index", key=7, generation=1), 10)[0]
     )
     assert after["action"] == augment({"action": 0, "episode_index": 7})["action"]
 
@@ -330,7 +331,7 @@ def test_compose_reseed_forwards_to_augmenter() -> None:
     out = transform({"action": 0, "episode_index": 7, "extra": 1})
     assert out["extra"] == 1
     assert out["action"] == int(
-        _rng_for_key(seed=0, seed_field="episode_index", key=7, generation=1).permutation(10)[0]
+        _permutation(_rng_for_key(seed=0, seed_field="episode_index", key=7, generation=1), 10)[0]
     )
 
 
@@ -369,8 +370,8 @@ def test_absent_or_none_inputs_do_not_create_augmented_outputs(kind, payload):
 def test_discrete_and_done_permutations_use_configured_vocab_sizes() -> None:
     step = {"episode_done": 2, "observation": 1, "episode_index": 0}
     rng = _rng_for_key(seed=0, seed_field="episode_index", key=0)
-    done_perm = rng.permutation(3)
-    obs_perm = rng.permutation(4)
+    done_perm = _permutation(rng, 3)
+    obs_perm = _permutation(rng, 4)
     augment = Augmenter(
         seed=0,
         seed_field="episode_index",

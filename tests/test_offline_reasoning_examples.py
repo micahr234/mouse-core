@@ -111,7 +111,7 @@ def test_offline_checkpoint_loads_and_evaluates_only_in_inference_notebook(tmp_p
         inference['encode_reasoning_events'] = record_events
     readouts = []
     hook = policy.register_forward_pre_hook(
-        lambda _module, args: readouts.append(int(args[0]['head_mask'].sum()))
+        lambda _module, args: readouts.append(int(args[0]['head_token_ids'].numel()))
     )
     try:
         returns = inference['run_reasoning_eval' if kind == 'sequential' else 'run_autoregressive_eval'](num_episodes=1, seed=1000000)

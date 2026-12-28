@@ -97,7 +97,7 @@ def batch(rows=((2, 3, 9), (4, 9), (9,))):
     ids = np.concatenate(rows)
     heads = np.isin(np.arange(len(ids)), np.cumsum(lengths) - 1)
     return make_token_batch(token_ids=ids, numeric_values=np.zeros(len(ids)), numeric_mask=np.zeros(len(ids), bool),
-                            head_mask=heads, step_readout_mask=heads.copy(),
+                            head_token_ids=np.flatnonzero(heads), step_readout_ids=np.flatnonzero(heads),
                             sequence_ids=np.repeat(np.arange(len(rows)), lengths),
                             num_sequences=len(rows), tokenizer_names=('text',))
 
@@ -266,7 +266,7 @@ def test_trace_alignment_and_start_marker_validation():
         online(replace(trace, update_positions=trace.update_positions[:-1]))
     with pytest.raises(ValueError, match='lengths'):
         online(replace(trace, lengths=trace.lengths * 0))
-    tokens['step_readout_mask'].zero_()
+    tokens['step_readout_ids'] = tokens['step_readout_ids'][:0]
     with pytest.raises(ValueError, match='boundaries'):
         generate(online, tokens)
 
@@ -274,8 +274,8 @@ def test_trace_alignment_and_start_marker_validation():
 def test_passive_batch_skips_generation_and_replay():
     online = model()
     tokens = batch()
-    tokens['head_mask'].zero_()
-    tokens['step_readout_mask'].zero_()
+    tokens['head_token_ids'] = tokens['head_token_ids'][:0]
+    tokens['step_readout_ids'] = tokens['step_readout_ids'][:0]
     calls = []
     hook = online.backbone.register_forward_hook(lambda *_: calls.append(True))
     trace = generate(online, tokens)
@@ -324,12 +324,12 @@ def test_tokenizer_start_field_survives_stream_pack_cache_and_save_load(tmp_path
         assert cached[0].head_mask is not None
         cached[0].head_mask[:] = False
         inputs, data = pack_token_batch(steps=cache.get('one'))
-    assert inputs['head_mask'].tolist() == [False, False, True, False, False, False, True]
+    assert inputs['head_token_ids'].tolist() == [2, 6]
     assert data['step_ids'].tolist() == [0, 2]
     save_tokenizer(tokenizer=tok, path=tmp_path / 'tokenizer')
     restored = load_tokenizer(repo_id_or_path=str(tmp_path / 'tokenizer'), tokenizers={'text': TextBackend()})
     packed, _ = restored.pack_rows(rows=[events])
-    torch.testing.assert_close(packed['head_mask'], inputs['head_mask'])
+    torch.testing.assert_close(packed['head_token_ids'], inputs['head_token_ids'])
     assert restored.input_fields[-1].format == '9' and restored.input_fields[-1].head_output == 'all'
     # Later observations cannot affect earlier decisions in the episode.
     online = model()
@@ -469,7 +469,7 @@ def test_residual_retains_adaptive_reasoning_in_episode_cache_until_reset(monkey
         return original(h, *args, **kwargs)
     monkeypatch.setattr(session, '_decode', record)
     def selector(tokens):
-        heads = tokens['head_mask'].nonzero(as_tuple=True)[0]
+        heads = tokens['head_token_ids']
         desired = tokens['token_ids'][heads - 1] % 3 + 1
         def choose(values, indices, depths):
             return torch.where(depths < desired.to(depths.device)[indices], 4, 0)
@@ -481,11 +481,11 @@ def test_residual_retains_adaptive_reasoning_in_episode_cache_until_reset(monkey
                 histories[0] = []
             before = session.lengths
             full_tokens = batch(tuple(tuple(h) + u for h, u in zip(histories, updates)))
-            full_tokens['head_mask'] = full_tokens['token_ids'] == 9
-            full_tokens['step_readout_mask'] = full_tokens['head_mask'].clone()
+            full_tokens['head_token_ids'] = (full_tokens['token_ids'] == 9).nonzero().flatten()
+            full_tokens['step_readout_ids'] = full_tokens['head_token_ids'].clone()
             expected = online.reasoner.generate(full_tokens, embedding=online.embedding, backbone=online.backbone,
                 action_values=online.value_head, select_actions=selector(full_tokens), backend='uncached', max_active_requests=2)
-            groups = full_tokens['sequence_ids'][full_tokens['head_mask']]
+            groups = full_tokens['sequence_ids'][full_tokens['head_token_ids']]
             latest = torch.stack([(groups == row).nonzero()[-1, 0] for row in range(2)])
             delta = batch(updates)
             deferred_before = sum(len(v) for v in session._deferred.values())
@@ -531,8 +531,8 @@ def test_think_wins_until_cap_and_final_values_match_replay(backend):
 def test_pending_episode_uses_finished_slot_while_longer_episode_continues(monkeypatch, backend):
     online = model(real=True, max_depth=3)
     tokens = batch(((2, 9, 3, 9), (4, 9), (1, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     expected = online.reasoner.generate(tokens, embedding=online.embedding, backbone=online.backbone,
         action_values=online.value_head, backend='uncached', max_active_requests=1)
     resets = []
@@ -556,8 +556,8 @@ def test_pending_episode_uses_finished_slot_while_longer_episode_continues(monke
 def test_multiple_actions_retain_every_depth_with_detached_feedback():
     online = model(max_depth=4).eval()
     tokens = batch(((2, 9, 3, 9), (4, 9, 5, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     generated = generate(online, tokens)
     assert generated.lengths.tolist() == [4] * 4
     assert generated.tokens['num_sequences'] == 2
@@ -600,8 +600,8 @@ def test_multiple_actions_retain_every_depth_with_detached_feedback():
 def test_adaptive_depths_retain_only_executed_states_and_replay_exactly(backend):
     online = model(real=True, max_depth=4).eval()
     tokens = batch(((2, 9, 3, 9), (4, 9), (1, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     lengths = torch.tensor([1, 3, 2, 4])
     calls = []
     def select(values, indices, depths):
@@ -651,8 +651,8 @@ def test_explicit_positions_and_target_weights_replay_the_same_latent_history(ma
     online = model(max_depth=3).eval()
     online.backbone = PositionBackbone()
     tokens = batch(((2, 9, 3, 4, 9, 5), (6, 7), (8, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     # Logical rows 1 and 3 are empty; row 2 has context but no decision.
     tokens['sequence_ids'] *= 2
     tokens.set_non_tensor('num_sequences', 5)
@@ -670,7 +670,7 @@ def test_explicit_positions_and_target_weights_replay_the_same_latent_history(ma
     assert trace.readouts['depths'].tolist() == [1, 2, 1, 1, 2, 3]
     assert trace.readouts['is_final'].tolist() == [False, True, True, False, False, True]
     assert trace.readout_positions.tolist() == [2, 5, 12]
-    assert trace.tokens['head_mask'].nonzero(as_tuple=True)[0].tolist() == [2, 5, 12]
+    assert trace.tokens['head_token_ids'].tolist() == [2, 5, 12]
     assert trace.tokens['sequence_ids'].tolist() == [0] * 7 + [2] * 2 + [4] * 4
     assert trace.tokens['token_ids'].tolist() == [2, 9, 9, 3, 4, 9, 5, 6, 7, 8, 9, 9, 9]
 
@@ -734,12 +734,12 @@ def test_sparse_cached_rows_preserve_passive_context_and_reset_positions():
 
     def tokenize(rows):
         tokens = batch(rows)
-        tokens['head_mask'] = tokens['token_ids'] == 9
-        tokens['step_readout_mask'] = tokens['head_mask'].clone()
+        tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+        tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
         return tokens
 
     def selector(tokens):
-        heads = tokens['head_mask'].nonzero(as_tuple=True)[0]
+        heads = tokens['head_token_ids']
         desired = tokens['token_ids'][heads - 1] % 3 + 1
         return lambda values, indices, depths: torch.where(depths < desired[indices], 4, 1)
 
@@ -767,8 +767,8 @@ def test_sparse_cached_rows_preserve_passive_context_and_reset_positions():
                 full, embedding=online.embedding, backbone=online.backbone, action_values=online.value_head,
                 select_actions=selector(full), backend='uncached', max_active_requests=2,
             )
-            expected_groups = full['sequence_ids'][full['head_mask']]
-            current_groups = delta['sequence_ids'][delta['head_mask']]
+            expected_groups = full['sequence_ids'][full['head_token_ids']]
+            current_groups = delta['sequence_ids'][delta['head_token_ids']]
             latest = [(expected_groups == group).nonzero()[-1, 0] for group in current_groups]
             expected_states = expected.states[torch.stack(latest)] if latest else expected.states[:0]
             torch.testing.assert_close(actual.states, expected_states, atol=3e-5, rtol=3e-5)

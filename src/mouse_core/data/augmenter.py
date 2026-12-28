@@ -34,6 +34,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
+from random import Random
 from typing import Any, Literal
 
 import numpy as np
@@ -78,7 +79,7 @@ class _ScalarDraw:
             return True
         return self.std != 0.0 or self.mean != identity
 
-    def sample(self, rng: np.random.Generator) -> float:
+    def sample(self, rng: Random) -> float:
         if self.low is not None and self.high is not None:
             lo, hi = sorted((float(self.low), float(self.high)))
             if lo == hi:
@@ -86,7 +87,7 @@ class _ScalarDraw:
             return float(rng.uniform(lo, hi))
         if self.std == 0.0:
             return float(self.mean)
-        return float(rng.normal(self.mean, self.std))
+        return float(rng.gauss(self.mean, self.std))
 
 
 @dataclass(frozen=True)
@@ -465,11 +466,7 @@ class Augmenter:
         if cached is not None:
             return cached
         base = 0 if self._base_seed is None else int(self._base_seed)
-        rng = np.random.default_rng(
-            np.random.SeedSequence(
-                [base, generation, _stable_hash(self.seed_field, key)]
-            )
-        )
+        rng = Random(f"augment:{base}:{generation}:{_stable_hash(self.seed_field, key)}")
         draws = {
             index: self._draw_field(spec, rng)
             for index, spec in enumerate(self.fields)
@@ -480,11 +477,11 @@ class Augmenter:
     def _draw_field(
         self,
         spec: SequenceAugmentFieldSpec,
-        rng: np.random.Generator,
+        rng: Random,
     ) -> dict[str, Any]:
         if spec.type == "discrete_permute":
             assert spec.vocab_size is not None
-            perm = rng.permutation(spec.vocab_size)
+            perm = np.asarray(rng.sample(range(spec.vocab_size), k=spec.vocab_size), dtype=np.int64)
         else:
             perm = None
         scale_spec = spec.scale_spec()
@@ -548,7 +545,7 @@ class Augmenter:
             return _scale_shift_value(value, scale, shift)
         return value
 
-    def _mask_rng(self) -> np.random.Generator:
+    def _mask_rng(self) -> Random:
         """Per-thread mask stream, restarted at each generation.
 
         Mask decisions are per step: each call draws the next value from this
@@ -558,9 +555,7 @@ class Augmenter:
         rng = getattr(self._tls, "mask_rng", None)
         if rng is None or getattr(self._tls, "mask_rng_generation", None) != generation:
             base = 0 if self._base_seed is None else int(self._base_seed)
-            rng = np.random.default_rng(
-                np.random.SeedSequence([base, generation, _stable_hash("mask")])
-            )
+            rng = Random(f"mask:{base}:{generation}")
             self._tls.mask_rng = rng
             self._tls.mask_rng_generation = generation
         return rng

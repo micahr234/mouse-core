@@ -520,7 +520,10 @@ class ContinuousDecodeSession:
                 graph = torch.cuda.CUDAGraph()
                 # Graphs run serially and outputs are copied before any replay:
                 # their intermediate storage can share one bounded pool.
-                with torch.cuda.graph(graph, stream=stream, pool=self._graph_pool):
+                # Independent workers may copy other results to the host while
+                # this thread records the decoder on its own stream.
+                with torch.cuda.graph(graph, stream=stream, pool=self._graph_pool,
+                                      capture_error_mode="thread_local"):
                     result = run()
                 graph.replay()
                 self._graphs[signature] = (graph, static, result)

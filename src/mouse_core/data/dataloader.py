@@ -13,7 +13,7 @@ spawning; unchanged sources reuse their files on refresh. Transforms should avoi
 capturing source stores or unbounded decoded caches. Returned arrays are owned by
 the consumer and survive refresh/close.
 
-Batch k uses SeedSequence(seed, spawn_key=(k,)); each sampled segment is reseeded
+Batch k uses its own random.Random stream. Each sampled segment is reseeded
 with k * (budget + 1) + attempt. In-order delivery preserves that stream across
 worker counts. Unordered delivery depends on worker timing. Refresh updates
 source snapshots for future jobs while keeping workers and prefetched batches.
@@ -26,6 +26,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial
+from random import Random, SystemRandom
 from time import perf_counter
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -212,7 +213,7 @@ def _rows_from_slice(
     return rows
 
 
-def _fetch_sequence(cfg, rng, rejected):
+def _fetch_sequence(cfg, rng: Random, rejected):
     """Choose a candidate; exclusions are batch-local for worker-independent RNG."""
     probabilities = cfg.probs
     available = None
@@ -223,20 +224,23 @@ def _fetch_sequence(cfg, rng, rejected):
             len(left) / len(runs) if len(runs) else 0 for left, runs in zip(available, cfg.runs)])
         if probabilities.sum() == 0:
             raise ValueError("Cannot sample batches: no eligible samples in the stores.")
-        probabilities = probabilities / probabilities.sum()
     elif sum(cfg.ns) == 0:
         raise ValueError("Cannot sample batches: no eligible samples in the stores.")
-    store_idx = int(rng.choice(len(cfg.datasets), p=probabilities))
+    store_idx = rng.choices(range(len(cfg.datasets)), weights=probabilities.tolist(), k=1)[0]
     runs = cfg.runs[store_idx]
-    pick = int(rng.integers(0, len(runs) if available is None else len(available[store_idx])))
+    pick = rng.randrange(len(runs) if available is None else len(available[store_idx]))
     if available is not None:
         pick = int(available[store_idx][pick])
     return store_idx, pick, int(runs[pick, 0]), int(runs[pick, 1])
 
 
-def _batch_rng(entropy: int, k: int) -> np.random.Generator:
-    """Window-sampling RNG of batch ``k``: ``SeedSequence(entropy, spawn_key=(k,))``."""
-    return np.random.default_rng(np.random.SeedSequence(entropy, spawn_key=(k,)))
+def batch_rng(seed: int, batch_index: int, *, namespace: str = "batch") -> Random:
+    """Return an independent Python RNG keyed by stream name, seed and zero-based index."""
+    if type(seed) is not int or seed < 0:
+        raise ValueError("seed must be a nonnegative integer")
+    if type(batch_index) is not int or batch_index < 0:
+        raise ValueError("batch_index must be a nonnegative integer")
+    return Random(f"{namespace}:{seed}:{batch_index}")
 
 
 def _sequence_generation(*, batch_index: int, sequence_index: int, stride: int) -> int:
@@ -330,7 +334,7 @@ def _fetch_budget_batch(
     """Fill one budget with whole, independently sampled sequences."""
     budget, name, unit = _budget_of(cfg)
     count_tokens = cfg.token_budget is not None
-    rng = _batch_rng(entropy, k)
+    rng = batch_rng(entropy, k)
     reseed = getattr(transform, "reseed", None)
     steps: list[StepTokens] = []
     sequence_ids: list[int] = []
@@ -492,7 +496,11 @@ class DataLoader:
     seed :
         Entropy of the batch stream. Batch ``k`` is a pure function of
         ``(seed, k, snapshot, context)`` for any ``num_workers`` (see module
-        docstring). ``None`` draws fresh entropy for this loader.
+        docstring). ``None`` draws fresh entropy available as ``resolved_seed``.
+    start_batch :
+        First zero-based batch to schedule. With ordered delivery and identical
+        sources, transform and context, this reproduces a suffix of the stream.
+        A batch index alone cannot restore prefetched jobs from older snapshots.
     """
 
     def __init__(
@@ -515,6 +523,7 @@ class DataLoader:
         in_order: bool = True,
         num_workers: int,
         seed: int | None = None,
+        start_batch: int = 0,
         context_for_batch: Callable[[int], Mapping[str, Any]] | None = None,
     ) -> None:
         from mouse_core.data.datastore import Datastore as _DS
@@ -525,7 +534,9 @@ class DataLoader:
         self._last_worker_diagnostics: dict[str, int | float | None] = {
             "worker_payload_bytes": 0, "worker_startup_seconds": None}
         self._closed = False
-        self._next_k = 0
+        if type(start_batch) is not int or start_batch < 0:
+            raise ValueError("start_batch must be a nonnegative integer")
+        self._next_k = start_batch
 
         if isinstance(stores, _DS):
             stores = [stores]
@@ -597,9 +608,7 @@ class DataLoader:
         self._weights: np.ndarray = (
             np.ones(len(stores)) if weights is None else np.asarray(weights, dtype=float)
         )
-        self._entropy: int = (
-            int(seed) if seed is not None else int(np.random.SeedSequence().entropy)  # type: ignore[arg-type]
-        )
+        self._entropy = int(seed) if seed is not None else SystemRandom().getrandbits(128)
 
         self._datasets: list = []
         self._ns: list[int] = []
@@ -653,6 +662,16 @@ class DataLoader:
         except BaseException:
             self.close()
             raise
+
+    @property
+    def resolved_seed(self) -> int:
+        """Seed that reproduces this stream, including when no seed was supplied."""
+        return self._entropy
+
+    @property
+    def next_batch_index(self) -> int | None:
+        """Next ordered batch, or None when workers deliver batches out of order."""
+        return self._next_k if self._in_order or not self._num_workers else None
 
     def next_batch(
         self,

@@ -13,8 +13,8 @@ def test_zero_continuation_never_reinjects_embedding(monkeypatch, wrap, residual
     embedding, backbone, reasoner, _ = parts
     monkeypatch.setattr(backbone, 'forward', lambda inputs, **kwargs: inputs * 0)
     tokens = batch(((2, 9, 3, 9), (4, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     generated_inputs = []
     original = backbone.forward
     def capture(inputs, **kwargs):
@@ -72,8 +72,8 @@ def test_bfloat16_embeddings_match_across_generation_and_replay(wrap, cap):
     embedding, backbone, reasoner, head = parts
     embedding.to(dtype=torch.bfloat16)
     tokens = batch(((2, 9, 3, 9), (4, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     traces = [reasoner.generate(tokens, embedding=embedding, backbone=backbone,
                                action_values=head, backend=backend, max_active_requests=2)
               for backend in ('uncached', 'continuous')]

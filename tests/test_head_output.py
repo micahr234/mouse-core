@@ -175,15 +175,15 @@ def test_pack_multi_head_output_layout() -> None:
     batch, objective_data = _packed(model)
     N = sum(len(seq) for seq in _BATCH)
     assert objective_data["sequence_ids"].shape[0] == N
-    assert batch["head_mask"].nonzero(as_tuple=True)[0].shape[0] == _HEAD_OUTPUT_IDS * N
+    assert batch["head_token_ids"].shape[0] == _HEAD_OUTPUT_IDS * N
     expected = []
     for i in range(N):
         base = i * _TOKENS_PER_STEP
         expected += [base + 3, base + 4]
-    assert batch["head_mask"].nonzero(as_tuple=True)[0].tolist() == expected
+    assert batch["head_token_ids"].tolist() == expected
     assert objective_data["step_ids"].tolist() == [i for i in range(N) for _ in range(_HEAD_OUTPUT_IDS)]
     assert torch.bincount(objective_data["sequence_ids"], minlength=batch["num_sequences"]).tolist() == [3, 2]
-    assert batch['numeric_mask'][batch["head_mask"].nonzero(as_tuple=True)[0]].tolist() == [False] * (_HEAD_OUTPUT_IDS * N)
+    assert batch['numeric_mask'][batch["head_token_ids"]].tolist() == [False] * (_HEAD_OUTPUT_IDS * N)
     assert "head_output_count" not in objective_data
     assert np.bincount(objective_data["step_ids"], minlength=N).tolist() == [_HEAD_OUTPUT_IDS] * N
 
@@ -199,9 +199,9 @@ def test_forward_yields_one_row_per_head_output_token() -> None:
     batch, objective_data = _packed(model)
     with torch.no_grad():
         out = model(batch)
-    assert out["predictions"]["action_value"].shape == (batch["head_mask"].nonzero(as_tuple=True)[0].shape[0], _ACTIONS)
+    assert out["predictions"]["action_value"].shape == (batch["head_token_ids"].shape[0], _ACTIONS)
     assert out["head_token_ids"] is not None
-    assert out["head_token_ids"].shape == (batch["head_mask"].nonzero(as_tuple=True)[0].shape[0],)
+    assert out["head_token_ids"].shape == (batch["head_token_ids"].shape[0],)
 
 
 def test_decode_preserves_every_marked_head_token() -> None:
@@ -213,7 +213,7 @@ def test_decode_preserves_every_marked_head_token() -> None:
         rect = model(batch, use_cache=True)["predictions"]
     q_flat = flat["action_value"]  # [P, A]
     q_rect = rect["action_value"]  # [B, S, A], steps left-padded
-    counts = torch.bincount(batch["sequence_ids"][batch["head_mask"]], minlength=batch["num_sequences"]).tolist()
+    counts = torch.bincount(batch["sequence_ids"][batch["head_token_ids"]], minlength=batch["num_sequences"]).tolist()
     S = q_rect.shape[1]
     row = 0
     for b, n in enumerate(counts):
@@ -387,7 +387,7 @@ def test_plan_anchors_on_first_head_output_token() -> None:
     assert plan is not None
     assert plan.anchors.tolist() == [8]
     assert plan.latent_positions.tolist() == [8, 9]
-    shifted = [p if p < 8 else p + 2 for p in batch["head_mask"].nonzero(as_tuple=True)[0].tolist()]
+    shifted = [p if p < 8 else p + 2 for p in batch["head_token_ids"].tolist()]
     assert plan.ext_head_token_ids.tolist() == shifted
 
 
@@ -399,5 +399,5 @@ def test_reasoning_forward_and_delayed_parity_multi_head_output() -> None:
     with torch.no_grad():
         out = model(batch, objective_data=objective_data, reasoning=[1, 0])
         delayed_out = delayed(batch, objective_data=objective_data, reasoning=[1, 0])
-    assert out["predictions"]['action_value'].shape == (batch["head_mask"].nonzero(as_tuple=True)[0].shape[0], _ACTIONS)
+    assert out["predictions"]['action_value'].shape == (batch["head_token_ids"].shape[0], _ACTIONS)
     assert torch.allclose(out["predictions"]['action_value'], delayed_out["predictions"]['action_value'], atol=0.0001)

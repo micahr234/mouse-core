@@ -219,4 +219,4 @@ def test_format_functions_survive_loader_worker_serialization(workers):
         chunks = [rendered[index:index+5] for index in range(0, len(rendered), 5)]
         assert len(chunks) == 4
         assert all(chunk in {'A:2.5', 'B:2.5', 'C:2.5', 'D:2.5'} for chunk in chunks)
-        assert inputs['head_mask'].all()
+        assert inputs['head_token_ids'].tolist() == list(range(len(rendered)))

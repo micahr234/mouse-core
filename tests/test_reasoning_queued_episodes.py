@@ -15,8 +15,8 @@ def test_queued_episode_refills_match_uncached_histories(residual, wrap):
     # and have different numbers of environment decisions and context tokens.
     tokens = batch(((2, 9, 3, 9), (4, 9), (5, 9, 6, 9, 7, 9),
                     (2, 3, 4, 9), (6, 9, 8, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     lengths = torch.tensor([1, 3, 2, 1, 2, 3, 3, 2, 1])
     cached = generate(parts, tokens, lengths=lengths, backend='continuous')
     reference = generate(parts, tokens, lengths=lengths, backend='uncached')

@@ -75,8 +75,8 @@ def test_sequence_carries_only_reasoning_states_and_rebuilds_gradient_path(monke
     embedding, backbone, reasoner, _ = parts
     monkeypatch.setattr(backbone, 'forward', lambda embeds, **kw: backbone.linear(embeds))
     tokens = batch(((2, 9, 3, 4, 9), (5, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     trace = generate(parts, tokens)
     torch.testing.assert_close(trace.states[1, 0], trace.states[0, cap])
     torch.testing.assert_close(trace.states[[0, 2], 0], torch.zeros(2, reasoner.hidden_dim))
@@ -103,8 +103,8 @@ def test_replay_uses_current_embedding_only_at_scope_starts_without_changing_sav
     parts = components(latent_residual_enabled=False, latent_feedback_scope=wrap, adaptive_depth=False, cap=3)
     embedding, backbone, reasoner, _ = parts
     tokens = batch(((2, 9, 3, 9), (5, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     trace = generate(parts, tokens)
     saved = trace.tokens['latent_values'].clone()
     received = []

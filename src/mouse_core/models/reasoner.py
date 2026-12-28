@@ -244,7 +244,7 @@ def _plan_insertions(
 
     R = int(num_thoughts)
     L = batch["token_ids"].shape[0]
-    pred = batch['head_mask'].nonzero(as_tuple=True)[0].cpu().numpy()
+    pred = batch['head_token_ids'].cpu().numpy()
     seq = batch['sequence_ids'].cpu().numpy()
     offsets = np.concatenate([np.zeros(1, dtype=np.int64), np.cumsum(counts)])
 

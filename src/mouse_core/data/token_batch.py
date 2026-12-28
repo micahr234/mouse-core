@@ -186,16 +186,28 @@ class StepTokens:
         return int(self.token_ids.shape[0])
 
 
+READOUT_KEYS = frozenset({"head_token_ids", "step_readout_ids"})
+
+
+def _positions(values, length: int) -> torch.Tensor:
+    """Validate sparse positions on the host before they can index a device tensor."""
+    ids = torch.as_tensor(values, device="cpu")
+    if (ids.ndim != 1 or (ids.numel() and ids.dtype not in (torch.int32, torch.int64))
+            or (ids.numel() and (ids[0] < 0 or ids[-1] >= length or (ids[1:] <= ids[:-1]).any()))):
+        raise ValueError("Readout positions must be increasing integer indices within the token batch")
+    return ids.long()
+
+
 def make_token_batch(
     *, token_ids, numeric_values, numeric_mask, sequence_ids,
-    head_mask, num_sequences: int,
+    head_token_ids, num_sequences: int,
     tokenizer_ids=None, tokenizer_names=("default",),
     numeric_field_ids=None, numeric_field_names=(),
     position_values=None, position_mask=None,
-    step_readout_mask=None, field_start_mask=None, field_end_mask=None,
+    step_readout_ids=None, field_start_mask=None, field_end_mask=None,
     embedding_token_ids=None, embedding_tokenizer_ids=None, embedding_numeric_values=None, embedding_numeric_ids=None, embedding_scales=None,
 ) -> TensorDict:
-    """Build CPU tensor inputs without scanning or validating batch contents.
+    """Build CPU tensor inputs with sparse readout positions.
 
     Token, prediction and step arrays have independent lengths, so batch_size
     is empty. The producer owns their alignment; this is an ordinary TensorDict.
@@ -207,10 +219,10 @@ def make_token_batch(
     from zero. Numeric-field IDs select Fourier projections (-1 when absent).
     position_values stays float64 until the position features are formed.
 
-    head_mask [L] selects tokens passed to prediction heads.
-    step_readout_mask [L] marks the LAST head-output token of each step, for
+    head_token_ids [P] lists the increasing token positions passed to prediction heads.
+    step_readout_ids lists the LAST head-output position of each step, for
     reasoning insertion. Low-level producers must supply it for reasoning;
-    omitted masks are false. Full prediction-to-step mappings belong to objective_data.
+    omitted positions are empty. Full prediction-to-step mappings belong to objective_data.
     Names and num_sequences are non-tensor metadata; the count includes empty decode sequences.
     """
     ids = torch.as_tensor(token_ids, dtype=torch.int64, device="cpu")
@@ -227,11 +239,10 @@ def make_token_batch(
         "numeric_values": torch.as_tensor(numeric_values, dtype=torch.float32, device="cpu"),
         "numeric_mask": torch.as_tensor(numeric_mask, dtype=torch.bool, device="cpu"),
         "sequence_ids": torch.as_tensor(sequence_ids, dtype=torch.int64, device="cpu"),
-        "head_mask": torch.as_tensor(head_mask, dtype=torch.bool, device="cpu"),
+        "head_token_ids": _positions(head_token_ids, len(ids)),
         "field_start_mask": torch.zeros(shape, dtype=torch.bool, device="cpu") if field_start_mask is None else torch.as_tensor(field_start_mask, dtype=torch.bool, device="cpu"),
         "field_end_mask": torch.zeros(shape, dtype=torch.bool, device="cpu") if field_end_mask is None else torch.as_tensor(field_end_mask, dtype=torch.bool, device="cpu"),
-        "step_readout_mask": (torch.zeros(shape, dtype=torch.bool, device="cpu") if step_readout_mask is None
-                              else torch.as_tensor(step_readout_mask, dtype=torch.bool, device="cpu")),
+        "step_readout_ids": _positions(() if step_readout_ids is None else step_readout_ids, len(ids)),
         "tokenizer_ids": (torch.zeros(shape, dtype=torch.int64, device="cpu") if tokenizer_ids is None
                           else torch.as_tensor(tokenizer_ids, dtype=torch.int64, device="cpu")),
         "numeric_field_ids": (torch.full(shape, -1, dtype=torch.int64, device="cpu") if numeric_field_ids is None
@@ -250,7 +261,7 @@ def empty_token_batch(*, num_sequences: int = 0) -> TensorDict:
     """No tokens or steps, retaining empty decode sequences."""
     return make_token_batch(
         token_ids=[], numeric_values=[], numeric_mask=[], sequence_ids=[],
-        head_mask=[],
+        head_token_ids=[],
         num_sequences=num_sequences,
     )
 
@@ -466,13 +477,11 @@ def pack_token_batch(
 
     # Compute packed metadata in bulk, including zero-token/passive steps.
     lengths = np.asarray(step_lengths, dtype=np.int64)
-    head_mask = np.concatenate(head_masks)
-    head_token_ids = np.flatnonzero(head_mask)
+    head_token_ids = np.flatnonzero(np.concatenate(head_masks))
     step_ids = np.searchsorted(np.cumsum(lengths), head_token_ids, side="right")
-    step_readout_mask = np.zeros(head_mask.shape, dtype=bool)
-    if len(head_token_ids):
-        last_rows = np.r_[step_ids[1:] != step_ids[:-1], True]
-        step_readout_mask[head_token_ids[last_rows]] = True
+    last = np.ones(len(step_ids), dtype=bool)
+    last[:-1] = step_ids[1:] != step_ids[:-1]
+    step_readout_ids = head_token_ids[last]
     fields = _stack_objective_fields(steps)
     inputs = make_token_batch(
         embedding_token_ids=np.concatenate([st.embedding_token_ids for st in steps]),
@@ -488,8 +497,8 @@ def pack_token_batch(
         token_ids=np.concatenate(token_ids),
         numeric_values=np.concatenate(numeric_values),
         sequence_ids=np.repeat(seq_per_step, lengths),
-        head_mask=head_mask,
-        step_readout_mask=step_readout_mask,
+        head_token_ids=head_token_ids,
+        step_readout_ids=step_readout_ids,
         field_start_mask=np.concatenate(field_starts), field_end_mask=np.concatenate(field_ends),
         tokenizer_ids=np.concatenate(tokenizer_ids),
         tokenizer_names=tokenizer_names,
@@ -515,7 +524,7 @@ def concatenate_token_batches(
     if len(batches) == 1:
         return batches[0]
     inputs, data = (value.clone(recurse=False) for value in batches[0])
-    sequence_offset = step_offset = 0
+    sequence_offset = step_offset = token_offset = 0
     input_columns = {key: [] for key, value in inputs.items() if isinstance(value, torch.Tensor)}
     data_columns = {key: [] for key in data.keys()}
     for tokens, objective in batches:
@@ -525,11 +534,13 @@ def concatenate_token_batches(
             raise ValueError('Token batches must share token and objective schemas')
         for key in input_columns:
             value = tokens[key]
-            input_columns[key].append(value + sequence_offset if key == 'sequence_ids' else value)
+            offset = sequence_offset if key == 'sequence_ids' else token_offset if key in READOUT_KEYS else 0
+            input_columns[key].append(value + offset if offset else value)
         for key in data_columns:
             value = objective[key]
             offset = sequence_offset if key == 'sequence_ids' else step_offset if key == 'step_ids' else 0
             data_columns[key].append(value + offset if offset else value)
+        token_offset += len(tokens['token_ids'])
         sequence_offset += tokens['num_sequences']
         step_offset += len(objective['sequence_ids'])
     for key, values in input_columns.items():
@@ -566,18 +577,18 @@ def head_output_segments(tokens: TensorDict) -> tuple[HeadOutputSegments, ...]:
     """Split packed episodes at their explicitly saved final head-output markers.
 
     This never infers steps from adjacent head tokens: fields in the same step
-    may be separated by ordinary tokens. ``pack_token_batch`` saves the mask
+    may be separated by ordinary tokens. ``pack_token_batch`` saves these indices
     before discarding the StepTokens boundaries.
     """
     groups = tokens["sequence_ids"].detach().cpu()
-    mask = tokens["step_readout_mask"].detach().cpu()
-    heads = tokens["head_mask"].detach().cpu()
-    if mask.shape != groups.shape or mask.dtype != torch.bool or bool((mask & ~heads).any()):
-        raise ValueError("step_readout_mask must be boolean and select head-output tokens")
+    ends = _positions(tokens["step_readout_ids"].detach().cpu(), len(groups))
+    heads = _positions(tokens["head_token_ids"].detach().cpu(), len(groups))
+    if not torch.isin(ends, heads, assume_unique=True).all():
+        raise ValueError("step_readout_ids must select head-output tokens")
     if len(groups) and (bool((groups[1:] < groups[:-1]).any()) or int(groups[0]) < 0
                         or int(groups[-1]) >= tokens["num_sequences"]):
         raise ValueError("Segment sequences must be packed in increasing sequence order")
-    positions = mask.nonzero().flatten().tolist()
+    positions = ends.tolist()
     result = []
     cursor = 0
     for group in range(tokens["num_sequences"]):
@@ -587,8 +598,8 @@ def head_output_segments(tokens: TensorDict) -> tuple[HeadOutputSegments, ...]:
         while cursor < len(positions) and positions[cursor] < end:
             cursor += 1
         selected = tuple(positions[first:cursor])
-        if bool(heads[start:end].any()) and not selected:
-            raise ValueError("Head-output steps require explicit step_readout_mask boundaries")
+        if not selected and bool(((heads >= start) & (heads < end)).any()):
+            raise ValueError("Head-output steps require explicit step_readout_ids boundaries")
         starts = (start, *(head + 1 for head in selected))
         stops = (*selected, end)
         result.append(HeadOutputSegments(group, selected, tuple(slice(a, b) for a, b in zip(starts, stops))))
@@ -598,12 +609,12 @@ def head_output_segments(tokens: TensorDict) -> tuple[HeadOutputSegments, ...]:
 def decision_positions(tokens: TensorDict) -> torch.Tensor:
     """Validate and select one final readout per decision in packed order."""
     head_output_segments(tokens)
-    return tokens["step_readout_mask"].nonzero().flatten()
+    return tokens["step_readout_ids"]
 
 
 def align_decision_objectives(tokens: TensorDict, data: TensorDict) -> TensorDict:
     """Map decision readouts to original environment labels without shifting actions."""
-    heads = tokens["head_mask"].nonzero().flatten()
+    heads = tokens["head_token_ids"]
     if len(heads) != len(data["step_ids"]):
         raise ValueError("Source head-output rows must align with objective step_ids")
     positions = decision_positions(tokens)

@@ -73,7 +73,7 @@ def test_fields_are_independent_ordered_and_keep_backend_identity_in_prefixes_an
     assert inputs['tokenizer_names'] == ('actions', 'text')
     assert inputs['tokenizer_ids'] is not None
     assert inputs['tokenizer_ids'].tolist() == [1, 1, 1, 0, 1, 1]
-    assert inputs["head_mask"].nonzero(as_tuple=True)[0].tolist() == [2, 5]
+    assert inputs["head_token_ids"].tolist() == [2, 5]
     continuing, continuing_objective_data = tok.pack_rows(rows=[_events().events[3:]])
     assert continuing['tokenizer_ids'] is not None
     assert continuing['tokenizer_ids'].tolist() == [0, 1, 1]
@@ -257,15 +257,13 @@ def test_named_embeddings_match_cached_and_packed_backbone_readouts():
     inputs, inputs_objective_data = tok.pack_rows(rows=[_events()])
     with torch.no_grad():
         features = backbone(_embed(embedding, inputs), sequence_ids=inputs['sequence_ids'])
-        expected = features[inputs["head_mask"].nonzero(as_tuple=True)[0]]
+        expected = features[inputs["head_token_ids"]]
         cache = None
         actual = []
         try:
             for events in (_events().events[:3], _events().events[3:]):
                 tokens, tokens_objective_data = tok.pack_rows(rows=[events])
-                t = tokens
-                embeds, lengths, heads, _ = prepare_decode(embeds=_embed(embedding, tokens), tokens=tokens,
-                    sequence_ids=t['sequence_ids'], head_mask=t["head_mask"])
+                embeds, lengths, heads, _ = prepare_decode(embeds=_embed(embedding, tokens), tokens=tokens)
                 if cache is None:
                     cache = backbone.decode_session(batch_size=1)
                 decoded = backbone(embeds, cache=cache, lengths=lengths)

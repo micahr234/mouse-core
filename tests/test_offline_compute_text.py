@@ -109,7 +109,7 @@ def test_offline_dqn_update_backpropagates_into_compute_positions():
     finally:
         hook.remove()
     assert torch.isfinite(loss)
-    last_compute = inputs["head_mask"].nonzero(as_tuple=True)[0] - 1
+    last_compute = inputs["head_token_ids"] - 1
     assert embeddings[0].grad is not None
     assert embeddings[0].grad[last_compute].abs().sum() > 0
     assert all(p.grad is None for p in ns["delayed_encoder"].parameters())

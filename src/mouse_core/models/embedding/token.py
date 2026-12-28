@@ -137,7 +137,7 @@ class Embedding(nn.Module):
                     addition = addition * embedding_scales[chosen, column, None]
                 output[chosen] = output[chosen] + addition
         return self.features(
-            output, numeric_values=numeric_values, numeric_mask=numeric_mask,
+            output, tokens=token_ids, numeric_values=numeric_values, numeric_mask=numeric_mask,
             numeric_field_ids=numeric_field_ids, numeric_field_names=numeric_field_names,
             position_values=position_values, position_mask=position_mask,
             embedding_numeric_values=embedding_numeric_values, embedding_numeric_ids=embedding_numeric_ids,

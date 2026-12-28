@@ -1,6 +1,7 @@
 from __future__ import annotations
 from tensordict import TensorDict
 from functools import partial
+from random import Random
 from tests._event_fixtures import encode_measurement
 from tests._token_batch_helpers import embed_batch
 from tests._event_fixtures import measurement_store, append_measurement, measurement_replay
@@ -17,6 +18,7 @@ from datasets import Dataset
 from mouse_core.data import (
     Augmenter,
     DataLoader,
+    batch_rng,
     EventTransform,
     Datastore,
     Tokenizer,
@@ -214,10 +216,8 @@ def test_dataloader_same_seed_field_on_two_sequences_uses_two_seeds() -> None:
     actions = obj["action"]
 
     def _expected(*, generation: int) -> int:
-        rng = np.random.default_rng(
-            np.random.SeedSequence([0, generation, _stable_hash("episode_index", 7)])
-        )
-        return int(rng.permutation(10)[0])
+        rng = Random(f"augment:0:{generation}:{_stable_hash('episode_index', 7)}")
+        return rng.sample(range(10), k=10)[0]
 
     gen0 = _sequence_generation(batch_index=0, sequence_index=0, stride=stride)
     gen1 = _sequence_generation(batch_index=0, sequence_index=1, stride=stride)
@@ -340,6 +340,36 @@ def _signatures(loader: DataLoader, n: int) -> list[tuple]:
     return [_tb_signature(loader.next_batch()) for _ in range(n)]
 
 
+def test_batch_rng_is_independent_of_other_batches_and_streams():
+    expected = Random("batch:37:11").choices(range(1000), k=32)
+    for other in (7, 11, 20):
+        batch_rng(37, other).choices(range(1000), k=129)
+        assert batch_rng(37, 11).choices(range(1000), k=32) == expected
+    assert batch_rng(37, 11, namespace="other").choices(range(1000), k=32) != expected
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+def test_start_batch_reproduces_ordered_suffix_and_augmentation(workers):
+    store = _store_with_actions()
+    with _loader(events_budget=6, stores=store, transform=_augmented_transform()) as original:
+        _signatures(original, 5)
+        seed, start = original.resolved_seed, original.next_batch_index
+        assert start == 5
+        expected = _signatures(original, 4)
+    with _loader(events_budget=6, stores=store, transform=_augmented_transform(),
+                 seed=seed, start_batch=start, num_workers=workers, prefetch=3) as resumed:
+        assert _signatures(resumed, 4) == expected
+        assert resumed.next_batch_index == 9
+
+
+@pytest.mark.parametrize("invalid", [-1, 1.5, True])
+def test_batch_indices_must_be_nonnegative_integers(invalid):
+    with pytest.raises(ValueError, match="start_batch"):
+        _loader(sample_budget=1, start_batch=invalid)
+    with pytest.raises(ValueError, match="batch_index"):
+        batch_rng(17, invalid)
+
+
 def test_dataloader_batch_k_is_independent_of_num_workers() -> None:
     """Sync and process loaders with the same seed yield the identical ordered stream."""
     store = _store_with_actions()
@@ -381,7 +411,7 @@ def test_dataloader_unseeded_stream_is_still_ordered_and_fresh() -> None:
     a = _loader(events_budget=6, num_workers=0, stores=store)
     b = _loader(events_budget=6, num_workers=0, stores=store)
     assert a.seed is None and b.seed is None
-    assert a._entropy != b._entropy
+    assert a.resolved_seed != b.resolved_seed
     a.next_batch()
     assert a._next_k == 1
 
@@ -506,7 +536,7 @@ def test_dataloader_transform_returns_token_batch() -> None:
         assert obj["sequence_ids"].shape[0] == 6
         assert all(int(n) == 1 for n in torch.bincount(obj["sequence_ids"], minlength=tb["num_sequences"]))
         embeds = embed_batch(embedding, tb)
-        head_token_ids = tb.to(embeds.device)["head_mask"].nonzero(as_tuple=True)[0]
+        head_token_ids = tb.to(embeds.device)["head_token_ids"]
         assert embeds.shape == (tb["token_ids"].shape[0], 8)
         assert head_token_ids.shape == (obj["sequence_ids"].shape[0],)
         assert "group_id" not in obj.keys()
@@ -858,7 +888,7 @@ def test_dataloader_token_budget_does_not_split_a_segment() -> None:
     token_seq = [int(x) for x in tb['sequence_ids']]
     assert token_seq == [0, 0, 0]
     assert tb["token_ids"].shape[0] == 3
-    step_positions = {int(i) for i in tb["head_mask"].nonzero(as_tuple=True)[0]}
+    step_positions = {int(i) for i in tb["head_token_ids"]}
     prefix_ids = [sid for i, sid in enumerate(token_seq) if i not in step_positions]
     assert prefix_ids == [0]
 
@@ -910,6 +940,7 @@ def test_unordered_refresh_does_not_reuse_submitted_batch_ids():
         loader.next_batch()
         pool = loader._pool
         assert pool is not None
+        assert loader.next_batch_index is None
         first_unused = pool.next_submit_index
         pending = dict(pool._pending)
         consumed = loader._next_k

@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Iterator, Sequence
 import torch
 from tensordict import TensorDict
 
+from mouse_core.data.token_batch import READOUT_KEYS
+
 if TYPE_CHECKING:
     from mouse_core.models.sequential_reasoner import ReasoningBatch
 
@@ -74,7 +76,9 @@ def split_reasoning_episodes(inputs: TensorDict, generated: ReasoningBatch, data
         token_start, source_start, step_start = int(token_rows[0]), int(source_rows[0]), int(step_rows[0])
         episode_tokens = tokens.clone(recurse=False)
         for key, value in tokens.items():
-            if isinstance(value, torch.Tensor):
+            if key in READOUT_KEYS:
+                episode_tokens[key] = value[decisions] - token_start
+            elif isinstance(value, torch.Tensor):
                 episode_tokens[key] = value[token_rows].detach().clone()
         latent_values = episode_tokens.pop('latent_values')[episode_tokens['latent_mask']].clone()
         episode_tokens['sequence_ids'].zero_()
@@ -115,7 +119,7 @@ def start_only_reasoning_episodes(inputs: TensorDict, data: TensorDict, *,
         raise ValueError('Start-only replay requires clean source tokens')
     inputs, data = inputs.detach().to('cpu'), data.detach().to('cpu')
     start = torch.zeros(hidden_dim, dtype=torch.float32)
-    original_heads = inputs['head_mask'].nonzero().flatten()
+    original_heads = inputs['head_token_ids']
     if len(original_heads) != len(data['step_ids']):
         raise ValueError('Source head-output rows must align with objective step_ids')
     episodes = []
@@ -130,15 +134,15 @@ def start_only_reasoning_episodes(inputs: TensorDict, data: TensorDict, *,
         positions = heads - token_start
         tokens = inputs.clone(recurse=False)
         for key, value in inputs.items():
-            if isinstance(value, torch.Tensor):
+            if isinstance(value, torch.Tensor) and key not in READOUT_KEYS:
                 tokens[key] = value[token_rows].clone()
         tokens['sequence_ids'].zero_()
         tokens.set_non_tensor('num_sequences', 1)
         mask = torch.zeros(len(token_rows), dtype=torch.bool)
         mask[positions] = True
         tokens['latent_mask'] = mask
-        tokens['head_mask'] = mask.clone()
-        tokens['step_readout_mask'] = mask.clone()
+        tokens['head_token_ids'] = positions.clone()
+        tokens['step_readout_ids'] = positions.clone()
         rows = torch.searchsorted(original_heads, heads)
         objective = TensorDict({key: value[rows if key == 'step_ids' else step_rows].clone()
                                 for key, value in data.items()}, batch_size=[], device='cpu')
@@ -169,6 +173,8 @@ def pack_reasoning_episodes(episodes: Sequence[ReasoningEpisode]) -> tuple[Reaso
             raise ValueError('Reasoning episodes must use the same tokenizer field identities')
         tokens = episode.tokens.clone()
         tokens['sequence_ids'].fill_(group)
+        for key in READOUT_KEYS:
+            tokens[key] += token_offset
         latent = episode.latent_values.new_zeros((episode.token_count, episode.latent_values.shape[-1]))
         latent[tokens['latent_mask']] = episode.latent_values
         tokens['latent_values'] = latent

@@ -235,7 +235,7 @@ def test_start_only_replay_preserves_boundaries_labels_and_matches_literal_forwa
     for group in range(inputs['num_sequences']):
         history = []
         for row in (inputs['sequence_ids'] == group).nonzero().flatten().tolist():
-            is_start = bool(inputs['step_readout_mask'][row])
+            is_start = row in inputs['step_readout_ids']
             history.append(table[inputs['token_ids'][row]])
             if is_start:
                 hidden = backbone(torch.stack(history), sequence_ids=torch.zeros(len(history), dtype=torch.long))[-1]

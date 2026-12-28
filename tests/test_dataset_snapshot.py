@@ -193,7 +193,7 @@ def test_worker_loader_accepts_empty_and_nonempty_stores():
     with DataLoader(stores=[empty, full], transform=encode, sample_field='episode_index',
                     events_budget=2, num_workers=1, seed=42) as batches:
         inputs, _ = batches.next_batch()
-        assert inputs['head_mask'].sum() == 2
+        assert inputs['head_token_ids'].numel() == 2
 
 
 def test_refresh_update_failure_closes_loader_and_removes_snapshots(monkeypatch):

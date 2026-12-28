@@ -57,7 +57,7 @@ _BATCH = [_rows(4), _rows(3, offset=1)]
 def test_head_output_is_text_stream() -> None:
     model = _tiny_model()
     batch, objective_data = _token_batch(model, _BATCH)
-    assert batch['numeric_mask'][batch["head_mask"].nonzero(as_tuple=True)[0]].tolist() == [False] * objective_data["sequence_ids"].shape[0]
+    assert batch['numeric_mask'][batch["head_token_ids"]].tolist() == [False] * objective_data["sequence_ids"].shape[0]
 
 
 def test_reasoning_none_matches_plain_forward() -> None:

@@ -679,9 +679,9 @@ def test_prepare_sequence_id_col_matches_step_counts() -> None:
     assert list(torch.bincount(objective_data["sequence_ids"], minlength=tb["num_sequences"])) == [5, 3]
     assert "group_id" not in objective_data.keys()
     assert sequence_ids.tolist() == [0, 0, 0, 0, 0, 1, 1, 1]
-    assert tb["head_mask"].nonzero(as_tuple=True)[0].shape == (8,)
-    assert list(tb['sequence_ids'][tb["head_mask"].nonzero(as_tuple=True)[0]]).count(0) == 5
-    assert list(tb['sequence_ids'][tb["head_mask"].nonzero(as_tuple=True)[0]]).count(1) == 3
+    assert tb["head_token_ids"].shape == (8,)
+    assert list(tb['sequence_ids'][tb["head_token_ids"]]).count(0) == 5
+    assert list(tb['sequence_ids'][tb["head_token_ids"]]).count(1) == 3
 
 
 @pytest.mark.parametrize('device', _DEVICES)
@@ -701,8 +701,8 @@ def test_model_forward_isolates_sequences(no_compiled_decoder: None, device: str
     q1 = preds1['action_value']
     assert torch.allclose(q0[3:], q1[3:], atol=1e-05, rtol=1e-05)
     assert not torch.allclose(q0[:3], q1[:3], atol=1e-05, rtol=1e-05)
-    assert int(tb["head_mask"].sum()) == 6
-    assert list(tb['sequence_ids'][tb["head_mask"].nonzero(as_tuple=True)[0]]) == [0, 0, 0, 1, 1, 1]
+    assert int(tb["head_token_ids"].numel()) == 6
+    assert list(tb['sequence_ids'][tb["head_token_ids"]]) == [0, 0, 0, 1, 1, 1]
 
 
 def test_model_train_isolates_samples_as_sequences(no_compiled_decoder: None) -> None:

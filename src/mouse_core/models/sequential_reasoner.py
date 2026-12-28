@@ -13,7 +13,7 @@ import torch
 from tensordict import TensorDict
 from torch import nn
 
-from mouse_core.data.token_batch import head_output_segments, align_decision_objectives
+from mouse_core.data.token_batch import READOUT_KEYS, head_output_segments, align_decision_objectives
 from mouse_core.models.backbone.base import BaseBackbone
 from mouse_core.models.backbone.continuous_decode import ContinuousDecodeSession
 from mouse_core.models.embedding import MultiEmbedding
@@ -81,7 +81,7 @@ class ReasoningBatch:
         only the last one, while actions/rewards still retain all environment steps.
         Call this once on the original source data, before splitting replay episodes.
         """
-        positions = source_tokens["step_readout_mask"].nonzero().flatten()
+        positions = source_tokens["step_readout_ids"]
         if tuple(positions.tolist()) != self.head_token_ids:
             raise ValueError("Reasoning starts must identify the source decision positions")
         return align_decision_objectives(source_tokens, objective_data)
@@ -180,22 +180,6 @@ class SequentialReasoner(nn.Module):
         with torch.autocast(device_type=latent.device.type, enabled=False):
             return self.input_projection(self.norm(latent.float())).float() * self.input_mlp_output_scale
 
-    @staticmethod
-    def _embeds(tokens: TensorDict, embedding: MultiEmbedding) -> torch.Tensor:
-        tensors = tokens.to(next(embedding.parameters()).device)
-        return embedding(
-            tensors["token_ids"], tokenizer_ids=tensors["tokenizer_ids"],
-            tokenizer_names=tokens["tokenizer_names"],
-            numeric_values=tensors["numeric_values"], numeric_mask=tensors["numeric_mask"],
-            numeric_field_ids=tensors["numeric_field_ids"], numeric_field_names=tokens["numeric_field_names"],
-            position_values=tensors["position_values"], position_mask=tensors["position_mask"],
-            embedding_token_ids=tensors.get("embedding_token_ids"),
-            embedding_tokenizer_ids=tensors.get("embedding_tokenizer_ids"),
-            embedding_numeric_values=tensors.get("embedding_numeric_values"),
-            embedding_numeric_ids=tensors.get("embedding_numeric_ids"),
-            embedding_scales=tensors.get("embedding_scales"),
-        )
-
     def _select_actions(self, states, indices, depths, action_values, select_actions):
         values = action_values(states)
         if self.adaptive_depth:
@@ -248,7 +232,7 @@ class SequentialReasoner(nn.Module):
             return _ReasoningTrace(heads, torch.empty((0, self.max_depth + 1, self.hidden_dim),
                                                    device=device), lengths)
         with _evaluating(embedding, backbone, self):
-            embeds = self._embeds(tokens, embedding)
+            embeds = embedding.embed_packed(tokens)
             initial = embeds.new_zeros((len(heads), self.hidden_dim), dtype=torch.float32)
             query_embeddings = embeds[list(heads)]
             states = initial[:, None, :].expand(-1, self.max_depth + 1, -1).clone()
@@ -445,7 +429,7 @@ class SequentialReasoner(nn.Module):
         states = torch.zeros((len(heads), self.max_depth + 1, self.hidden_dim), device=device)
         if needs_generation:
             with _evaluating(embedding, backbone, self), torch.inference_mode():
-                embeds = self._embeds(tokens, embedding)
+                embeds = embedding.embed_packed(tokens)
                 prompts, requests = [], []
                 offset = 0
                 for segment in segments:
@@ -531,7 +515,7 @@ class SequentialReasoner(nn.Module):
         indices = torch.tensor([entry[0] for entry in entries], device=device, dtype=torch.long)
         packed = source.clone(recurse=False)
         for key, value in source.items():
-            if isinstance(value, torch.Tensor):
+            if isinstance(value, torch.Tensor) and key not in READOUT_KEYS:
                 packed[key] = value[indices].detach().clone()
         packed["sequence_ids"] = torch.repeat_interleave(
             torch.arange(len(rows), device=device), torch.tensor([len(row) for row in rows], device=device))
@@ -548,11 +532,10 @@ class SequentialReasoner(nn.Module):
         packed["field_end_mask"][latent_mask] = True
         packed["latent_mask"] = latent_mask
         packed["latent_values"] = latents.detach()
-        packed["head_mask"] = torch.zeros(len(entries), device=device, dtype=torch.bool)
         starts = torch.tensor(initial, device=device, dtype=torch.long)
         ends = torch.tensor(readouts, device=device, dtype=torch.long)
-        packed["head_mask"][ends] = True
-        packed["step_readout_mask"] = packed["head_mask"].clone()
+        packed["head_token_ids"] = ends.clone()
+        packed["step_readout_ids"] = ends.clone()
         # Generation is complete: starts are metadata, not pending markers.
         update_positions = torch.tensor(positions, device=device, dtype=torch.long).reshape(-1, self.max_depth)
         return ReasoningBatch(packed, starts, update_positions, ends, trace.head_token_ids,
@@ -586,24 +569,25 @@ class SequentialReasoner(nn.Module):
             states = generated.states[:, 1:].float()
             return states
         with _evaluating(embedding, backbone, self):
-            tokens = generated.tokens.to(next(embedding.parameters()).device)
-            embeds = self._embeds(tokens, embedding)
+            tokens = generated.tokens
+            embeds = embedding.embed_packed(tokens)
+            sequence_ids = tokens["sequence_ids"].to(embeds.device, non_blocking=True)
             initial = embeds.new_zeros((count, self.hidden_dim), dtype=torch.float32)
             inputs = embeds.clone()
             starts = generated.initial_positions.to(embeds.device)
             first = torch.ones(count, device=embeds.device, dtype=torch.bool)
             if self.latent_feedback_scope == "sequence":
-                groups = tokens["sequence_ids"][starts]
+                groups = sequence_ids[starts]
                 first[1:] = groups[1:] != groups[:-1]
             if self.latent_feedback_scope != "none":
                 # Scope starts use their configured embedding directly. All
                 # continuation inputs are projected detached feedback only.
-                continuation = tokens["latent_mask"].clone()
+                continuation = tokens["latent_mask"].to(embeds.device, non_blocking=True, copy=True)
                 continuation[starts[first]] = False
                 if bool(continuation.any()):
-                    feedback = tokens["latent_values"][continuation].detach()
+                    feedback = tokens["latent_values"].to(embeds.device, non_blocking=True)[continuation].detach()
                     inputs[continuation] = self.project_inputs(feedback).to(embeds.dtype)
-            hidden = cast(torch.Tensor, backbone(inputs, sequence_ids=tokens["sequence_ids"]))
+            hidden = cast(torch.Tensor, backbone(inputs, sequence_ids=sequence_ids))
             updates = hidden[generated.update_positions.to(hidden.device)].float()
             valid = torch.arange(self.max_depth, device=hidden.device)[None] < generated.lengths.to(hidden.device)[:, None]
             updates = updates.masked_fill(~valid[..., None], 0)

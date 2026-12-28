@@ -59,10 +59,10 @@ def test_special_tokens_sparse_steps_and_roundtrip(tmp_path):
         assert [int(step.head_mask.sum()) for step in steps] == [1, 0, 0, 1, 0]
         packed, labels = pack_token_batch(steps=steps)
         groups = labels["sequence_ids"]
-        assert labels["sequence_ids"].shape[0] == 5 and packed["head_mask"].nonzero(as_tuple=True)[0].shape[0] == 2
+        assert labels["sequence_ids"].shape[0] == 5 and packed["head_token_ids"].shape[0] == 2
         assert labels["step_ids"].tolist() == [0, 3]
         assert torch.bincount(labels["sequence_ids"], minlength=packed["num_sequences"]).tolist() == [5]
-        assert packed['token_ids'][packed["head_mask"].nonzero(as_tuple=True)[0]].tolist() == [special, special]
+        assert packed['token_ids'][packed["head_token_ids"]].tolist() == [special, special]
         assert packed['token_ids'].tolist().count(4) == 1  # episode prompt
         assert labels['reward'].tolist() == [0., 2., 3., 0., 7.]
         assert groups.tolist() == [0] * 5
@@ -91,7 +91,7 @@ def test_rewards_flow_through_steps_without_readouts():
     loss['action_value'].backward()
     assert q.grad is not None and (q.grad[:, 0] != 0).all()
     values = torch.tensor([1., 4.], requires_grad=True)
-    logits = torch.zeros(packed["head_mask"].nonzero(as_tuple=True)[0].shape[0], 2, requires_grad=True)
+    logits = torch.zeros(packed["head_token_ids"].shape[0], 2, requires_grad=True)
     ppo = PpoObjective(discount=discount, reward=None, value=None, gae_lambda=0.,
                         normalize_advantage=False)
     loss, metrics = ppo(objective_data=labels, sequence_ids=groups, step_ids=labels["step_ids"],  predictions=logits, value_predictions=values)
@@ -106,18 +106,14 @@ def test_rewards_flow_through_steps_without_readouts():
 def test_cached_layout_keeps_passive_tokens_without_inventing_readouts():
     steps = tokenizer().encode(episode())
     tokens, tokens_objective_data = pack_token_batch(steps=[*steps, *steps[1:3]], sequence_ids=[0]*5+[1]*2)
-    tensors = tokens
-    padded, lengths, ids, valid = prepare_decode(embeds=torch.ones(tokens["token_ids"].shape[0], 3), tokens=tokens,
-        sequence_ids=tensors['sequence_ids'], head_mask=tensors["head_mask"])
+    padded, lengths, ids, valid = prepare_decode(embeds=torch.ones(tokens["token_ids"].shape[0], 3), tokens=tokens)
     assert padded.shape[0] == 2 and min(lengths) > 0
     assert ids.shape == (2, 2) and valid.tolist() == [[True, True], [False, False]]
     for seed in range(10):
         splits = sample_reasoning_splits(batch=tokens, objective_data=tokens_objective_data, generator=np.random.default_rng(seed))
         assert splits[0] in (0, 3) and splits[1] == -1
     passive, passive_objective_data = pack_token_batch(steps=steps[1:3])
-    t = passive
-    _, lengths, ids, valid = prepare_decode(embeds=torch.ones(passive["token_ids"].shape[0], 3), tokens=passive,
-        sequence_ids=t['sequence_ids'], head_mask=t["head_mask"])
+    _, lengths, ids, valid = prepare_decode(embeds=torch.ones(passive["token_ids"].shape[0], 3), tokens=passive)
     assert lengths == [passive["token_ids"].shape[0]] and ids.shape == valid.shape == (1, 0)
 
 

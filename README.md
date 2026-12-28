@@ -391,8 +391,8 @@ checkpoint's explicit loss, recurrence and depth settings for evaluation.
 Ordinary DQN and both reasoners use the same tokenizer and packed decision
 boundaries. A field selects readouts with `head_output="none"`, `"last"`, or
 `"all"`. Multi-token fields keep their complete token span; `last` selects only
-its final token. `head_mask` records all requested predictions, and
-`step_readout_mask` selects the final prediction in each environment step.
+its final token. Packed `head_token_ids` lists every prediction position.
+`step_readout_ids` lists the final position for each step that requests a prediction.
 `decision_positions` and `align_decision_objectives` provide the common mapping
 from those decisions to recorded actions and rewards.
 
@@ -418,7 +418,7 @@ reasoning inserts feedback embeddings at the same decision boundaries.
 boundary inputs, preserving passive steps and trailing fields. Both generators
 retain earlier generated reasoning before appending the next recorded segment.
 An environment action ends reasoning without replacing the action in replay.
-Low-level `make_token_batch` callers supply `step_readout_mask` explicitly;
+Low-level `make_token_batch` callers supply `step_readout_ids` explicitly;
 tokenizers and loaders calculate it automatically. Field boundary masks preserve
 multi-token spans. `ReasoningBatch.readouts` describes each valid Q-producing
 position, its decision, depth, and whether it is final. Only THINK inserts a
@@ -731,6 +731,42 @@ This range function reads only episode headers, keeping each outer episode toget
 including a potentially unfinished tail. Eligibility examines the selected sample's
 decoded payloads and skips unfinished episodes. Define different functions for
 other episode conventions or step windows; Core does not export sampling policies.
+
+For reproducible sampling, `DataLoader` creates a fresh Python `random.Random` generator for
+each zero-based batch index. To restart an ordered stream, save
+`loader.resolved_seed` and `loader.next_batch_index`, then pass them as
+`seed` and `start_batch` to a new loader. This also works when the first
+loader chose a seed automatically. Keep the same source snapshot, sampling
+settings, transform and context schedule. Worker count and prefetch depth
+can change. With unordered workers, `next_batch_index` is `None`. A batch
+index cannot recover queued jobs from an earlier source snapshot.
+
+For online replay backed by your own episode objects, use
+`mouse_core.data.ReplayBuffer`. Each entry exposes an ordered `decisions`
+sequence. The buffer retains complete nonempty episodes and can return
+either episodes or pairs of an episode and a decision. The caller owns
+the storage and tokenization. Use `batch_rng(seed, batch_index)` for the same
+per-batch seeding as `DataLoader`. Set `namespace` to separate streams that
+share a seed and batch index.
+
+```python
+from mouse_core.data import ReplayBuffer, batch_rng
+
+replay = ReplayBuffer(capacity=500, sample_unit="episode",
+                      recent_probability=0.5, recent_step_count=100)
+replay.append(initial_episode)
+replay.extend_rollout(collected_episodes, training_step=1000)
+rng = batch_rng(seed=42, batch_index=1000)
+batch = replay.sample(8, rng, training_step=1000)
+```
+
+Each draw independently selects the recent window or the full pool, with
+replacement. Empty windows fall back to the full pool. For a token budget,
+use `replay.sample_tokens(limit, rng, token_count=cost, training_step=step)`.
+The cost function counts all tokens required by one draw. Sampling stops
+at an exact fit or consumes and discards the first draw that would overflow.
+An oversized first draw raises an error. Keeping the returned references alive
+also keeps the sampled episodes available after eviction.
 
 To hold the number of episodes fixed as compute/value tokens change, replace
 `token_budget=10000` with `sample_budget=8` in the loader above. Each batch then
@@ -1088,12 +1124,11 @@ embedding = MultiEmbedding(embeddings={
     name: Embedding(pretrained=checkpoint) for name, checkpoint in sources.items()
 }).to(device)
 inputs, objective_data = tokenizer.pack_rows(rows=[events])
-tensors = inputs.to(device)
-embedded = embedding(
-    tensors["token_ids"], tokenizer_ids=tensors["tokenizer_ids"],
-    tokenizer_names=inputs["tokenizer_names"],
-    numeric_values=tensors["numeric_values"], numeric_mask=tensors["numeric_mask"],
-)
+embedded = embedding.embed_packed(inputs)
+sequence_ids = inputs["sequence_ids"].to(device, non_blocking=True)
+head_token_ids = inputs["head_token_ids"].to(device, non_blocking=True)
+features = backbone(embedded, sequence_ids=sequence_ids)
+readouts = features[head_token_ids]
 ```
 
 New tables accept `init_rms`, the expected root mean square of their initial
@@ -1213,7 +1248,7 @@ stage timings. Use `--tokenizer /path/to/tokenizer` for a local backend and
 `select_discrete_action(scores=..., temperature=...)` returns an action for every
 prediction. It does not read step mappings or select a final step. For environment
 rollouts, `action_readouts(scores, inputs, sequence_ids=...)` first selects the last
-marked token of each requested sequence using `head_mask` and `sequence_ids`.
+marked token of each requested sequence using `head_token_ids` and `sequence_ids`.
 The caller decides which environments currently request actions. Example encoders
 return only `z` and `cache`.
 
@@ -1387,7 +1422,11 @@ every readout and bootstraps from the last readout of a step. Policy and sequent
 cosine losses accept zero or one readout per step.
 
 Packed loader outputs are TensorDicts with `batch_size=[]`. `inputs` contains
-token arrays, including the boolean `head_mask`, plus non-tensor metadata.
+token arrays, two increasing int64 position arrays, and non-tensor metadata.
+For a step with predictions at positions 1 and 3, then a passive step, then
+a prediction at 8, `head_token_ids` is `[1, 3, 8]` and `step_readout_ids` is
+`[3, 8]`. Positions are zero-based offsets into the packed token array.
+When slicing or joining batches, rebase these positions by token count.
 `objective_data` contains step labels and `sequence_ids` of length `N`,
 and `step_ids` of length `P` (the number of marked tokens).
 `inputs["sequence_ids"]` has one entry per token; `objective_data["sequence_ids"]`
@@ -1395,10 +1434,15 @@ has one entry per step. Both TensorDicts support `.to(device)`. Access fields by
 as `objective_data["step_ids"]`. Tokenizer names, numeric-field names, and
 `inputs["num_sequences"]` are non-tensor metadata; the sequence count includes
 empty decode rows. Derive token, step, and prediction counts from the corresponding
-tensor shapes. `make_token_batch` constructs CPU tensors without validating
-batch shapes, ordering, or indices; producers own those relationships. The old
-batch class and scoped tensor-conversion cache have been removed. Move inputs
-once before online and delayed forwards to reuse their device storage.
+tensor shapes. `make_token_batch` checks readout indices for order and bounds.
+Producers own sequence and label alignment.
+
+`MultiEmbedding.embed_packed(inputs)` plans lookups on the input device and
+transfers the selected indices and features to the embedding device using
+nonblocking copies. For cached inference, pass the original CPU batch to
+`prepare_decode(embeds=embedded, tokens=inputs)`. The returned gather indices
+and validity mask are on the embedding device. Validity distinguishes real
+predictions from padding when streams have different numbers of requests.
 
 Model weight exports record the fully qualified model class. `load_model` requires
 a caller-constructed instance of that class and matching state keys and tensor

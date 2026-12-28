@@ -24,11 +24,9 @@ def _scores(inputs, cached):
     # per step and left-pads ragged/empty rows exactly as notebook models do.
     features = torch.arange(inputs["token_ids"].shape[0] * 3, dtype=torch.float32).reshape(-1, 3)
     if not cached:
-        return features[inputs["head_mask"].nonzero(as_tuple=True)[0]]
-    tensors = inputs.to('cpu')
+        return features[inputs["head_token_ids"]]
     padded, _, heads, _ = prepare_decode(
-        embeds=features, tokens=inputs, sequence_ids=tensors['sequence_ids'],
-        head_mask=tensors["head_mask"],
+        embeds=features, tokens=inputs
     )
     return padded.gather(1, heads.unsqueeze(-1).expand(-1, -1, 3))
 
@@ -74,7 +72,7 @@ def test_cached_action_sampling_preserves_every_valid_prediction(temperature):
     inputs, _ = _inputs([[True, True], [False], [True]], [], [[True]])
     packed = _scores(inputs, False)
     cached = _scores(inputs, True)
-    counts = torch.bincount(inputs["sequence_ids"][inputs["head_mask"]], minlength=3)
+    counts = torch.bincount(inputs["sequence_ids"][inputs["head_token_ids"]], minlength=3)
     valid = torch.arange(cached.shape[1])[None, :] >= (cached.shape[1] - counts[:, None])
     torch.manual_seed(5)
     expected = select_discrete_action(scores=packed, temperature=temperature)

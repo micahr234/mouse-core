@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add `ReplayBuffer` for episode and decision sampling, including recent
+  rollouts and token budgets. Use Python `random.Random` for replay, loading and
+  augmentation. Seeds from NumPy-based loaders produce different draws.
+  Ordered data loaders can restart at a saved index with `start_batch`.
+
+- Packed batches now carry `head_token_ids` and `step_readout_ids` in place of
+  boolean readout masks. `prepare_decode(embeds=..., tokens=...)` uses the packed
+  positions to vectorize padding across streams.
+- Add `MultiEmbedding.embed_packed` for CPU routing, combined table lookups and
+  nonblocking transfers. Scope continuous decoder CUDA capture checks to the
+  recording thread so independent workers can copy results to the host.
+
 - Update continuous decoding for Transformers 5.27's explicit KV tensor metadata
   API. Preserve shared paged storage and report cache allocation failures with
   the configured pool size. Require Transformers 5.27 and update the optional

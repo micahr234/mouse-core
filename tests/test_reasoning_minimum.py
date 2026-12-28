@@ -44,8 +44,8 @@ def test_continuous_generation_masks_actions_and_preserves_replay(
         return available.greedy()
 
     tokens = batch(((2, 9, 3, 9), (4, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     generated = reasoner.generate(
         tokens, embedding=embedding, backbone=backbone,
         action_values=lambda z: ReasoningActionValues(actions.expand(len(z), -1), gate.expand(len(z), -1)), select_actions=select,

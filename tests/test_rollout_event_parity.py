@@ -54,7 +54,7 @@ def assert_matching_events_and_tokens(reference, actual, *, behavior_labels=Fals
         # Use the actual online configuration too, not just one common test encoder.
         runtime_steps = runtime_tok.encode(source, include_objectives=False)
         runtime_packed, runtime_packed_objective_data = pack_token_batch(steps=runtime_steps)
-        for key in ('token_ids', 'numeric_values', 'numeric_mask', 'head_mask'):
+        for key in ('token_ids', 'numeric_values', 'numeric_mask', 'head_token_ids'):
             np.testing.assert_array_equal(runtime_packed[key], reference_packed[key])
 
 

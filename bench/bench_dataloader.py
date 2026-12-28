@@ -24,16 +24,14 @@ from tensordict import TensorDict
 
 import argparse
 import cProfile
-import pstats
 import statistics
 import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from random import Random
+from types import CodeType
 from typing import Any
-
-import numpy as np
-
 
 from mouse_core.data import Augmenter, DataLoader, Datastore, EventLog, Tokenizer, compose
 
@@ -74,7 +72,7 @@ episode_prompt = (
 def _stores(*, n_stores: int, steps: int) -> list[Datastore]:
     stores = []
     for stream in range(n_stores):
-        rng = np.random.default_rng(stream)
+        rng = Random(stream)
         log = EventLog(name=f"synth_{stream}")
         for index in range(steps):
             task, within_task = divmod(index, _STEPS_PER_EPISODE * _EPISODES_PER_TASK)
@@ -87,16 +85,16 @@ def _stores(*, n_stores: int, steps: int) -> list[Datastore]:
                 })
             if repeat_step > 0:
                 log.event(tags={'role': 'action'}, episode_index=task, step_index=within_task, payload={
-                    'action': int(rng.integers(0, _MAX_ACTIONS)),
+                    'action': rng.randrange(_MAX_ACTIONS),
                 })
             reward = 0.0 if repeat_step == 0 else float(rng.random())
             record_environment_output(log,  episode_index=task, step_index=within_task, payload={
                 **({'action_requested': True} if not repeat_ended else {}),
-                'observation': int(rng.integers(0, _MAX_OBS)),
+                'observation': rng.randrange(_MAX_OBS),
                 'task_index': task,
                 **({'repeat_episode_index': repeat} if repeat_step == 0 else {}),
                 **({'inner_truncated': True} if repeat_ended else {}),
-                **({'q_star': rng.random(_MAX_ACTIONS, dtype=np.float32).tolist()} if not repeat_ended else {}),
+                **({'q_star': [rng.random() for _ in range(_MAX_ACTIONS)]} if not repeat_ended else {}),
                 **({'reward': reward} if reward != 0 else {}),
                 **({'truncated': True} if task_ended else {}),
             })
@@ -204,7 +202,7 @@ def _profile_stages(fn: Callable[[], Any], iters: int) -> None:
         for _ in range(iters):
             fn()
     elapsed = time.perf_counter() - started
-    stats = pstats.Stats(profile).stats
+    stats = profile.getstats()
     stages = (
         ("choose sample", "dataloader.py", "_fetch_sequence"),
         ("load rows", "dataloader.py", "_rows_from_slice"),
@@ -215,10 +213,10 @@ def _profile_stages(fn: Callable[[], Any], iters: int) -> None:
     )
     print(f"  cProfile stages | {iters} batches | {elapsed / iters * 1e3:.2f} ms/batch (includes profiler overhead)")
     for label, filename, name in stages:
-        matches = [value for (path, _, function), value in stats.items()
-                   if Path(path).name == filename and function == name]
-        calls = sum(value[1] for value in matches)
-        cumulative = sum(value[3] for value in matches)
+        matches = [entry for entry in stats if isinstance(entry.code, CodeType)
+                   and Path(entry.code.co_filename).name == filename and entry.code.co_name == name]
+        calls = sum(entry.callcount for entry in matches)
+        cumulative = sum(entry.totaltime for entry in matches)
         print(f"    {label:<31s} {cumulative / iters * 1e3:9.2f} ms/batch  {calls / iters:8.1f} calls/batch")
 
 

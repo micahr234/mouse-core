@@ -69,8 +69,9 @@ def reference_states(parts, tokens, generated):
         group_start = decision
         state = torch.zeros_like(embedding.embeddings["text"].embed_tokens.weight[9:10][0])
         selected = tokens['sequence_ids'] == group
-        for token, is_head in zip(tokens['token_ids'][selected].tolist(), tokens['head_mask'][selected].tolist(), strict=True):
-            if not is_head:
+        for row in selected.nonzero().flatten().tolist():
+            token = int(tokens['token_ids'][row])
+            if row not in tokens['head_token_ids']:
                 history.append(table[token])
                 continue
             if reasoner.latent_feedback_scope != "sequence":
@@ -103,8 +104,8 @@ def test_variant_positions_and_outputs_match_literal_token_history(latent_residu
     parts = components(latent_residual_enabled=latent_residual_enabled, latent_feedback_scope=latent_feedback_scope, adaptive_depth=adaptive_depth, cap=cap)
     embedding, backbone, reasoner, _ = parts
     tokens = batch(((2, 9, 3, 9, 4), (5, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     lengths = torch.tensor([1, cap, min(2, cap)] if adaptive_depth else [cap] * 3)
     calls = []
     trace = generate(parts, tokens, lengths=lengths, calls=calls)
@@ -143,8 +144,8 @@ def test_real_cache_retains_exact_generated_token_count_and_replays(latent_resid
     first = batch(((2, 9), (4, 5, 9)))
     second = batch(((3, 9), (6, 9)))
     full = batch(((2, 9, 3, 9), (4, 5, 9, 6, 9)))
-    full['head_mask'] = full['token_ids'] == 9
-    full['step_readout_mask'] = full['head_mask'].clone()
+    full['head_token_ids'] = (full['token_ids'] == 9).nonzero().flatten()
+    full['step_readout_ids'] = full['head_token_ids'].clone()
     session = backbone.decode_session(2, max_batch_tokens=3, cache_capacity_tokens=1024)
     try:
         generated_first = generate(parts, first, backend='continuous', cache=session)
@@ -308,8 +309,8 @@ def test_one_step_uses_one_packed_forward_and_never_enters_generation(monkeypatc
     module = importlib.import_module('mouse_core.models.sequential_reasoner')
     parts = components(latent_residual_enabled=residual, latent_feedback_scope="decision" if residual else "none", adaptive_depth=adaptive, cap=1)
     tokens = batch(((2, 9, 3, 9), (4, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     def forbidden(*args, **kwargs):
         raise AssertionError('One-step reasoning must not enter the sequential generator')
     monkeypatch.setattr(module, 'generate', forbidden)
@@ -337,8 +338,8 @@ def test_generated_trace_remains_trainable_through_frozen_backbone(backend, devi
     embedding, backbone, reasoner, head = parts
     backbone.requires_grad_(False)
     tokens = batch(((2, 9, 3, 9), (4, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     trace = generate(parts, tokens, lengths=torch.tensor([2, 3, 1], device=device), backend=backend)
     for tensor in (trace.states, trace.lengths, trace.initial_positions,
                    trace.update_positions, trace.readout_positions,
@@ -383,8 +384,8 @@ def test_live_projection_batch_matches_independent_ragged_histories(latent_feedb
                        latent_feedback_scope=latent_feedback_scope, cap=3)
     reasoner = parts[2]
     tokens = batch(((2, 9, 3, 9, 4), (5, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     sizes = []
     hook = reasoner.input_projection.register_forward_pre_hook(
         lambda module, inputs: sizes.append(len(inputs[0])))
@@ -406,13 +407,13 @@ def test_one_token_decisions_are_independent_of_maximum_budget(latent_feedback_s
     parts = components(latent_residual_enabled=latent_residual_enabled, adaptive_depth=True,
                        latent_feedback_scope=latent_feedback_scope, cap=1, real=True)
     tokens = batch(((2, 9, 3, 9, 4), (5, 9, 6, 9)))
-    tokens['head_mask'] = tokens['token_ids'] == 9
-    tokens['step_readout_mask'] = tokens['head_mask'].clone()
+    tokens['head_token_ids'] = (tokens['token_ids'] == 9).nonzero().flatten()
+    tokens['step_readout_ids'] = tokens['head_token_ids'].clone()
     lengths = torch.ones(4, dtype=torch.long)
     original = generate(parts, tokens, lengths=lengths, backend='continuous')
     parts[2].max_depth = 5
     expanded = generate(parts, tokens, lengths=lengths, backend='continuous')
-    for key in ('token_ids', 'sequence_ids', 'head_mask', 'step_readout_mask'):
+    for key in ('token_ids', 'sequence_ids', 'head_token_ids', 'step_readout_ids'):
         torch.testing.assert_close(expanded.tokens[key], tokens[key])
     torch.testing.assert_close(expanded.states[:, 1], original.states[:, 1], atol=3e-5, rtol=3e-5)
     torch.testing.assert_close(parts[2](expanded, embedding=parts[0], backbone=parts[1])[:, 0],

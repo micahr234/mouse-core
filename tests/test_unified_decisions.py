@@ -30,7 +30,7 @@ def events():
 @pytest.mark.parametrize('readout,heads', [('none',[]),('last',[4,8]),('all',[2,3,4,6,7,8])])
 def test_multitoken_fields_keep_spans_and_one_decision(readout,heads):
     inputs,labels=pack_token_batch(steps=tokenizer(readout).encode(events()))
-    assert inputs['head_mask'].nonzero().flatten().tolist()==heads
+    assert inputs['head_token_ids'].tolist()==heads
     assert decision_positions(inputs).tolist()==([] if readout=='none' else [4,8])
     assert inputs['field_start_mask'].nonzero().flatten().tolist()==[0,2,5,6]
     assert inputs['field_end_mask'].nonzero().flatten().tolist()==[1,4,5,8]

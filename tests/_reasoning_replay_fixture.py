@@ -11,8 +11,8 @@ def pack_prefixes(prompts):
     return make_token_batch(
         token_ids=ids, numeric_values=np.zeros(len(ids)), numeric_mask=np.zeros(len(ids), bool),
         sequence_ids=np.repeat(np.arange(len(prompts)), lengths),
-        head_mask=np.isin(np.arange(len(ids)), lengths.cumsum() - 1),
-        step_readout_mask=np.isin(np.arange(len(ids)), lengths.cumsum() - 1),
+        head_token_ids=lengths.cumsum() - 1,
+        step_readout_ids=lengths.cumsum() - 1,
         num_sequences=len(prompts), tokenizer_names=("text",),
     )
 

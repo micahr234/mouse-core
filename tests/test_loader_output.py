@@ -47,12 +47,12 @@ def test_example_next_batch_keeps_complete_samples_and_aligned_labels(window, au
     for key, values in objective_data.items():
         assert isinstance(values, torch.Tensor)
         if key == "step_ids":
-            assert len(values) == int(inputs["head_mask"].sum())
+            assert len(values) == int(inputs["head_token_ids"].numel())
             continue
         assert values.shape[0] == objective_data["sequence_ids"].shape[0] and values.device.type == 'cpu'
     assert 'group_id' not in objective_data
-    assert bool((inputs['token_ids'][inputs["head_mask"].nonzero(as_tuple=True)[0]] == ord('\n')).all())
-    np.testing.assert_array_equal(inputs['sequence_ids'][inputs["head_mask"].nonzero(as_tuple=True)[0]],
+    assert bool((inputs['token_ids'][inputs["head_token_ids"]] == ord('\n')).all())
+    np.testing.assert_array_equal(inputs['sequence_ids'][inputs["head_token_ids"]],
                                   sequence_ids[objective_data["step_ids"]].numpy())
     for group in range(inputs["num_sequences"]):
         start = group * expected_size

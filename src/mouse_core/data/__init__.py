@@ -6,7 +6,8 @@ from mouse_core.data.event_transform import (
     validate_environment_events, validate_latest_environment_step,
 )
 from mouse_core.data.events import EventLog
-from mouse_core.data.dataloader import DataLoader
+from mouse_core.data.dataloader import DataLoader, batch_rng
+from mouse_core.data.replay import ReplayBuffer
 from mouse_core.data.epoch_loader import EpochDataLoader
 from mouse_core.data.datastore import Datastore
 from mouse_core.data.dataset_snapshot import DatasetSnapshot
@@ -32,6 +33,8 @@ __all__ = [
     "Augmenter",
     "compose",
     "DataLoader",
+    "batch_rng",
+    "ReplayBuffer",
     "ReasoningDataset",
     "ReasoningDataLoader",
     "ReasoningEpisode",

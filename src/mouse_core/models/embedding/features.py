@@ -65,11 +65,9 @@ class FeatureAdditions(nn.Module):
             if self.position is not None:
                 self.position.proj.weight.mul_(rms)
 
-    def forward(self, embeddings, *, numeric_values=None, numeric_mask=None,
+    def forward(self, embeddings, *, tokens, numeric_values=None, numeric_mask=None,
                 numeric_field_ids=None, numeric_field_names=(), position_values=None, position_mask=None,
                 embedding_numeric_values=None, embedding_numeric_ids=None, embedding_scales=None):
-        # Shape/device validation uses one representative value per token.
-        tokens = embeddings[:, 0]
         if (numeric_values is None) != (numeric_mask is None):
             raise ValueError("numeric_values and numeric_mask must be supplied together")
         if numeric_values is not None and numeric_mask is not None:
@@ -92,10 +90,7 @@ class FeatureAdditions(nn.Module):
                         or bool((numeric_field_ids[numeric_mask] < 0).any())
                         or bool((numeric_field_ids[numeric_mask] >= len(self.numeric)).any())):
                     raise ValueError("numeric_field_ids must identify numeric projections; other tokens use -1")
-                for index, projection in enumerate(self.numeric):
-                    selected = numeric_mask & (numeric_field_ids == index)
-                    if bool(selected.any()):
-                        embeddings[selected] = embeddings[selected] + projection(numeric_values[selected])
+                embeddings = self._add_numeric(embeddings, numeric_values, numeric_field_ids, None)
         if (embedding_numeric_values is None) != (embedding_numeric_ids is None):
             raise ValueError("Numeric embedding additions require values and encoder IDs together")
         if embedding_numeric_values is not None:
@@ -108,16 +103,42 @@ class FeatureAdditions(nn.Module):
             if bool((ids >= 0).any()) and tuple(numeric_field_names) != self.numeric_field_names:
                 raise ValueError("Numeric encoder identities must match configured projections")
             for column in range(values.shape[1]):
-                for index, projection in enumerate(self.numeric):
-                    chosen = ids[:, column] == index
-                    if bool(chosen.any()):
-                        addition = projection(values[chosen, column])
-                        if embedding_scales is not None:
-                            addition = addition * embedding_scales[chosen, column, None]
-                        embeddings[chosen] = embeddings[chosen] + addition
+                scales = None if embedding_scales is None else embedding_scales[:, column]
+                embeddings = self._add_numeric(embeddings, values[:, column], ids[:, column], scales)
         validate_position_tensors(tokens, position_values, position_mask)
         if position_values is not None and position_mask is not None and bool(position_mask.any()):
             if self.position is None:
                 raise RuntimeError("Position values require position_encoding on the embedding")
-            embeddings[position_mask] = embeddings[position_mask] + self.position(position_values[position_mask])
+            rows = position_mask.nonzero().flatten()
+            addition = self.position(position_values[rows].to(embeddings.device, non_blocking=True))
+            embeddings = embeddings.index_add(0, rows.to(embeddings.device, non_blocking=True),
+                                               addition.to(embeddings.dtype))
         return embeddings
+
+    def _add_numeric(self, embeddings: torch.Tensor, values: torch.Tensor, ids: torch.Tensor,
+                     scales: torch.Tensor | None) -> torch.Tensor:
+        """Project by field, then scatter one column of disjoint additions."""
+        device = embeddings.device
+        rows, additions = [], []
+        if not len(ids):
+            return embeddings
+        # Shared features (e.g. a timestamp on every token) need no scatter.
+        if (ids == ids[0]).all():
+            field = int(ids[0])
+            if field < 0:
+                return embeddings
+            addition = self.numeric[field](values.to(device, non_blocking=True))
+            if scales is not None:
+                addition = addition * scales[:, None].to(device, non_blocking=True)
+            return embeddings + addition.to(embeddings.dtype)
+        for field in ids[ids >= 0].unique().tolist():
+            selected = (ids == field).nonzero().flatten()
+            addition = self.numeric[field](values[selected].to(device, non_blocking=True))
+            if scales is not None:
+                addition = addition * scales[selected, None].to(device, non_blocking=True)
+            rows.append(selected)
+            additions.append(addition.to(embeddings.dtype))
+        if not rows:
+            return embeddings
+        indices = torch.cat(rows).to(device, non_blocking=True)
+        return embeddings.index_add(0, indices, torch.cat(additions))

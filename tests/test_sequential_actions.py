@@ -219,7 +219,7 @@ def test_sequential_notebook_collects_and_trains(mode, monkeypatch, tmp_path):
         )
         groups = data["sequence_ids"]
         assert objective.discount(**data)[-1] == 0
-        values = torch.full((inputs["head_mask"].nonzero(as_tuple=True)[0].shape[0], namespace["MAX_ACTIONS"]), 1000.)
+        values = torch.full((inputs["head_token_ids"].shape[0], namespace["MAX_ACTIONS"]), 1000.)
         _, metrics = objective(objective_data=data, sequence_ids=groups, step_ids=data["step_ids"],
             predictions=values, backup_value_predictions=values,
             backup_action_predictions=values)
